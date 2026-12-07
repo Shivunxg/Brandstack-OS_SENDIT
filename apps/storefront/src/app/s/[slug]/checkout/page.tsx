@@ -1,0 +1,200 @@
+"use client";
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+
+type CartItem = {
+  variantId: string;
+  title: string;
+  price: number;
+  quantity: number;
+};
+
+type AddressForm = {
+  name: string;
+  phone: string;
+  line1: string;
+  line2: string;
+  city: string;
+  state: string;
+  pincode: string;
+};
+
+const INDIAN_STATES = [
+  "Andhra Pradesh","Arunachal Pradesh","Assam","Bihar","Chhattisgarh",
+  "Goa","Gujarat","Haryana","Himachal Pradesh","Jharkhand","Karnataka",
+  "Kerala","Madhya Pradesh","Maharashtra","Manipur","Meghalaya","Mizoram",
+  "Nagaland","Odisha","Punjab","Rajasthan","Sikkim","Tamil Nadu","Telangana",
+  "Tripura","Uttar Pradesh","Uttarakhand","West Bengal",
+  "Andaman and Nicobar Islands","Chandigarh","Dadra and Nagar Haveli",
+  "Daman and Diu","Delhi","Jammu and Kashmir","Ladakh","Lakshadweep","Puducherry",
+];
+
+export default function CheckoutPage({ params }: { params: { slug: string } }) {
+  const router = useRouter();
+  const [step, setStep] = useState<"address" | "payment">("address");
+  const [paymentMode, setPaymentMode] = useState<"PREPAID" | "COD">("PREPAID");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [address, setAddress] = useState<AddressForm>({
+    name: "", phone: "", line1: "", line2: "",
+    city: "", state: "Maharashtra", pincode: "",
+  });
+
+  // In production, cart items come from localStorage / cart context
+  const cartItems: CartItem[] = [];
+
+  const subtotal = cartItems.reduce((s, i) => s + i.price * i.quantity, 0);
+
+  function handleAddressChange(e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) {
+    setAddress((prev) => ({ ...prev, [e.target.name]: e.target.value }));
+  }
+
+  async function handlePlaceOrder() {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/orders`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          storeSlug: params.slug,
+          items: cartItems.map((i) => ({ variantId: i.variantId, quantity: i.quantity })),
+          address,
+          paymentMode,
+        }),
+      });
+
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error?.message ?? "Order failed");
+      }
+
+      const { data } = await res.json();
+      router.push(`/s/${params.slug}/orders/${data.orderNumber}?placed=1`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      <div className="mx-auto max-w-2xl px-4 py-10">
+        <h1 className="mb-8 text-2xl font-bold text-gray-900">Checkout</h1>
+
+        {/* Address step */}
+        <div className="rounded-xl bg-white p-6 shadow-sm">
+          <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-gray-500">Delivery Address</h2>
+          <div className="grid grid-cols-1 gap-4">
+            <input
+              name="name" placeholder="Full name"
+              value={address.name} onChange={handleAddressChange}
+              className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400"
+            />
+            <input
+              name="phone" placeholder="10-digit mobile number" maxLength={10}
+              value={address.phone} onChange={handleAddressChange}
+              className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400"
+            />
+            <input
+              name="line1" placeholder="Address line 1"
+              value={address.line1} onChange={handleAddressChange}
+              className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400"
+            />
+            <input
+              name="line2" placeholder="Apartment, suite, etc. (optional)"
+              value={address.line2} onChange={handleAddressChange}
+              className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400"
+            />
+            <div className="grid grid-cols-2 gap-4">
+              <input
+                name="city" placeholder="City"
+                value={address.city} onChange={handleAddressChange}
+                className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400"
+              />
+              <input
+                name="pincode" placeholder="Pincode" maxLength={6}
+                value={address.pincode} onChange={handleAddressChange}
+                className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400"
+              />
+            </div>
+            <select
+              name="state" value={address.state} onChange={handleAddressChange}
+              className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400"
+            >
+              {INDIAN_STATES.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Payment mode */}
+        <div className="mt-4 rounded-xl bg-white p-6 shadow-sm">
+          <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-gray-500">Payment</h2>
+          <div className="flex flex-col gap-3">
+            <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-gray-200 p-3 hover:border-brand-400">
+              <input
+                type="radio" name="payment" value="PREPAID"
+                checked={paymentMode === "PREPAID"}
+                onChange={() => setPaymentMode("PREPAID")}
+                className="accent-brand-500"
+              />
+              <div>
+                <p className="text-sm font-medium text-gray-900">Pay Online</p>
+                <p className="text-xs text-gray-500">UPI, Cards, Net Banking</p>
+              </div>
+            </label>
+            <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-gray-200 p-3 hover:border-brand-400">
+              <input
+                type="radio" name="payment" value="COD"
+                checked={paymentMode === "COD"}
+                onChange={() => setPaymentMode("COD")}
+                className="accent-brand-500"
+              />
+              <div>
+                <p className="text-sm font-medium text-gray-900">Cash on Delivery</p>
+                <p className="text-xs text-gray-500">Pay when your order arrives</p>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        {/* Order summary */}
+        <div className="mt-4 rounded-xl bg-white p-6 shadow-sm">
+          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-500">Order Summary</h2>
+          {cartItems.length === 0 ? (
+            <p className="text-sm text-gray-400">Your cart is empty</p>
+          ) : (
+            <div className="space-y-2">
+              {cartItems.map((item) => (
+                <div key={item.variantId} className="flex justify-between text-sm">
+                  <span className="text-gray-700">{item.title} × {item.quantity}</span>
+                  <span className="font-medium">₹{(item.price * item.quantity).toLocaleString("en-IN")}</span>
+                </div>
+              ))}
+              <div className="mt-3 flex justify-between border-t pt-3 text-sm font-semibold">
+                <span>Total</span>
+                <span>₹{subtotal.toLocaleString("en-IN")}</span>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {error && (
+          <div className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+        )}
+
+        <button
+          onClick={handlePlaceOrder}
+          disabled={loading || cartItems.length === 0}
+          className="mt-6 w-full rounded-xl bg-brand-600 py-4 text-sm font-semibold text-white shadow-sm hover:bg-brand-700 disabled:opacity-50"
+        >
+          {loading ? "Placing order…" : paymentMode === "COD" ? "Place Order (COD)" : "Proceed to Payment"}
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,288 @@
+import { FastifyPluginAsync } from "fastify";
+import { z } from "zod";
+import axios from "axios";
+
+// WhatsApp Business API layer — via BSP (Gupshup default).
+// Handles transactional messages (order confirm, shipping, NDR rescue)
+// and retention campaigns (cart recovery, broadcasts).
+// All messages are queued in DB first, then dispatched.
+
+export const whatsappRoutes: FastifyPluginAsync = async (fastify) => {
+
+  // POST /whatsapp/send/order-confirm
+  fastify.post("/send/order-confirm", async (request, reply) => {
+    const { orderId } = request.body as { orderId: string };
+
+    const order = await fastify.db.order.findUnique({
+      where: { id: orderId },
+      include: {
+        items: true,
+        store: { include: { whatsappConfig: true } },
+      },
+    });
+
+    if (!order || !order.store.whatsappConfig?.isActive) {
+      return reply.send({ ok: true, data: { skipped: true } });
+    }
+
+    const templateVars = {
+      order_number: order.orderNumber,
+      store_name:   order.store.name,
+      total:        `₹${Number(order.total).toLocaleString("en-IN")}`,
+      items_count:  order.items.length.toString(),
+      payment_mode: order.paymentMode === "PREPAID" ? "Paid online" : "Cash on delivery",
+    };
+
+    const message = await fastify.db.whatsappMessage.create({
+      data: {
+        storeId:      order.storeId,
+        to:           `+91${order.shippingPhone}`,
+        type:         "ORDER_CONFIRM",
+        templateName: "order_confirm",
+        content:      templateVars,
+      },
+    });
+
+    // Dispatch via BSP
+    const sent = await dispatchViaGupshup(
+      order.store.whatsappConfig,
+      `+91${order.shippingPhone}`,
+      "order_confirm",
+      templateVars
+    );
+
+    if (sent.messageId) {
+      await fastify.db.whatsappMessage.update({
+        where: { id: message.id },
+        data: { status: "SENT", externalId: sent.messageId, sentAt: new Date() },
+      });
+    }
+
+    return reply.send({ ok: true, data: { messageId: sent.messageId } });
+  });
+
+  // POST /whatsapp/send/shipping-update
+  fastify.post("/send/shipping-update", async (request, reply) => {
+    const { shipmentId } = request.body as { shipmentId: string };
+
+    const shipment = await fastify.db.shipment.findUnique({
+      where: { id: shipmentId },
+      include: {
+        order: {
+          include: { store: { include: { whatsappConfig: true } } },
+        },
+      },
+    });
+
+    if (!shipment || !shipment.order.store.whatsappConfig?.isActive) {
+      return reply.send({ ok: true, data: { skipped: true } });
+    }
+
+    const { order } = shipment;
+    const templateVars = {
+      order_number:   order.orderNumber,
+      store_name:     order.store.name,
+      courier:        shipment.courier ?? "our courier partner",
+      awb:            shipment.awb ?? "",
+      tracking_url:   shipment.trackingUrl ?? `https://brandstack.in/track/${shipment.awb}`,
+      status:         formatShipmentStatus(shipment.status),
+    };
+
+    await dispatchAndLog(fastify, {
+      storeId:      order.storeId,
+      to:           `+91${order.shippingPhone}`,
+      type:         "SHIPPING_UPDATE",
+      templateName: "shipping_update",
+      content:      templateVars,
+      config:       order.store.whatsappConfig,
+    });
+
+    return reply.send({ ok: true });
+  });
+
+  // POST /whatsapp/send/ndr-rescue — NDR failed delivery → reschedule/convert
+  fastify.post("/send/ndr-rescue", async (request, reply) => {
+    const { shipmentId, attempt } = request.body as { shipmentId: string; attempt: number };
+
+    const shipment = await fastify.db.shipment.findUnique({
+      where: { id: shipmentId },
+      include: {
+        order: { include: { store: { include: { whatsappConfig: true } } } },
+      },
+    });
+
+    if (!shipment || !shipment.order.store.whatsappConfig?.isActive) {
+      return reply.send({ ok: true, data: { skipped: true } });
+    }
+
+    const { order } = shipment;
+    const ndrBaseUrl = process.env.NEXT_PUBLIC_API_URL;
+
+    const templateVars = {
+      order_number:       order.orderNumber,
+      store_name:         order.store.name,
+      attempt:            attempt.toString(),
+      reschedule_url:     `${ndrBaseUrl}/ndr/${order.id}/reschedule`,
+      prepaid_convert_url: `${ndrBaseUrl}/ndr/${order.id}/convert-prepaid`,
+    };
+
+    await dispatchAndLog(fastify, {
+      storeId:      order.storeId,
+      to:           `+91${order.shippingPhone}`,
+      type:         "NDR_RESCUE",
+      templateName: "ndr_rescue",
+      content:      templateVars,
+      config:       order.store.whatsappConfig,
+    });
+
+    // Log NDR event
+    await fastify.db.ndrEvent.create({
+      data: {
+        shipmentId: shipment.id,
+        reason:     "undelivered",
+        attempt,
+      },
+    });
+
+    return reply.send({ ok: true });
+  });
+
+  // POST /whatsapp/send/cart-recovery (P1 — retention)
+  fastify.post("/send/cart-recovery", async (request, reply) => {
+    const { customerId, storeId, cartValue, cartUrl } = request.body as CartRecoveryBody;
+
+    const customer = await fastify.db.customer.findUnique({ where: { id: customerId } });
+    if (!customer) throw fastify.httpErrors.notFound("Customer not found");
+
+    const config = await fastify.db.whatsappConfig.findUnique({ where: { storeId } });
+    if (!config?.isActive) return reply.send({ ok: true, data: { skipped: true } });
+
+    const templateVars = {
+      customer_name: customer.name ?? "there",
+      cart_value:    `₹${cartValue.toLocaleString("en-IN")}`,
+      cart_url:      cartUrl,
+    };
+
+    await dispatchAndLog(fastify, {
+      storeId,
+      to:           customer.phone,
+      type:         "CART_RECOVERY",
+      templateName: "cart_recovery",
+      content:      templateVars,
+      config,
+    });
+
+    return reply.send({ ok: true });
+  });
+
+  // GET /whatsapp/messages — message log for a store
+  fastify.get("/messages", {
+    preHandler: [fastify.authenticate],
+  }, async (request) => {
+    const { sellerId } = request.user as { sellerId: string };
+    const { type, page = "1" } = request.query as Record<string, string>;
+
+    const store = await fastify.db.store.findUnique({ where: { sellerId } });
+    if (!store) throw fastify.httpErrors.notFound("Store not found");
+
+    const messages = await fastify.db.whatsappMessage.findMany({
+      where: {
+        storeId: store.id,
+        ...(type && { type: type as never }),
+      },
+      orderBy: { createdAt: "desc" },
+      skip:  (Number(page) - 1) * 50,
+      take: 50,
+    });
+
+    return { ok: true, data: messages };
+  });
+};
+
+// ── BSP dispatch helpers ──────────────────────────────────
+
+async function dispatchViaGupshup(
+  config: { phoneNumberId: string | null; accessToken: string | null },
+  to: string,
+  templateName: string,
+  vars: Record<string, string>
+): Promise<{ messageId: string | null; error: string | null }> {
+  if (!config.phoneNumberId || !config.accessToken) {
+    return { messageId: null, error: "WhatsApp not configured" };
+  }
+
+  try {
+    const { data } = await axios.post(
+      "https://api.gupshup.io/wa/api/v1/template/msg",
+      {
+        channel: "whatsapp",
+        source:  config.phoneNumberId,
+        destination: to,
+        template: JSON.stringify({
+          id: templateName,
+          params: Object.values(vars),
+        }),
+      },
+      {
+        headers: {
+          apikey: config.accessToken,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+      }
+    );
+    return { messageId: data.messageId ?? null, error: null };
+  } catch (err) {
+    return { messageId: null, error: String(err) };
+  }
+}
+
+async function dispatchAndLog(
+  fastify: { db: { whatsappMessage: { create: Function; update: Function } } },
+  opts: {
+    storeId: string;
+    to: string;
+    type: string;
+    templateName: string;
+    content: Record<string, string>;
+    config: { phoneNumberId: string | null; accessToken: string | null };
+  }
+) {
+  const message = await fastify.db.whatsappMessage.create({
+    data: {
+      storeId:      opts.storeId,
+      to:           opts.to,
+      type:         opts.type,
+      templateName: opts.templateName,
+      content:      opts.content,
+    },
+  });
+
+  const sent = await dispatchViaGupshup(opts.config, opts.to, opts.templateName, opts.content);
+
+  await fastify.db.whatsappMessage.update({
+    where: { id: message.id },
+    data: sent.messageId
+      ? { status: "SENT", externalId: sent.messageId, sentAt: new Date() }
+      : { status: "FAILED", failReason: sent.error },
+  });
+
+  return sent;
+}
+
+function formatShipmentStatus(status: string): string {
+  const labels: Record<string, string> = {
+    PICKED_UP:         "picked up",
+    IN_TRANSIT:        "in transit",
+    OUT_FOR_DELIVERY:  "out for delivery",
+    DELIVERED:         "delivered",
+    NDR:               "delivery attempted",
+  };
+  return labels[status] ?? status.toLowerCase().replace(/_/g, " ");
+}
+
+type CartRecoveryBody = {
+  customerId: string;
+  storeId: string;
+  cartValue: number;
+  cartUrl: string;
+};

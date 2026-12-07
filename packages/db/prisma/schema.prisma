@@ -1,0 +1,714 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider        = "prisma-client-js"
+  output          = "../src/generated"
+  previewFeatures = ["multiSchema"]
+}
+
+// ─────────────────────────────────────────────────────────────
+// SELLER & STORE
+// ─────────────────────────────────────────────────────────────
+
+model Seller {
+  id        String    @id @default(cuid())
+  phone     String    @unique
+  email     String?   @unique
+  name      String
+  gstin     String?   @unique
+  pan       String?
+  bankAccountNumber String?
+  bankIfsc  String?
+
+  kycStatus KycStatus @default(PENDING)
+  plan      Plan      @default(GROWTH)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  store     Store?
+  sessions  SellerSession[]
+
+  @@map("sellers")
+}
+
+model SellerSession {
+  id        String   @id @default(cuid())
+  sellerId  String
+  seller    Seller   @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@map("seller_sessions")
+}
+
+model Store {
+  id       String  @id @default(cuid())
+  sellerId String  @unique
+  seller   Seller  @relation(fields: [sellerId], references: [id])
+
+  slug        String  @unique  // brandstack.in/s/{slug}
+  name        String
+  domain      String? @unique  // custom domain
+  description String?
+  logoUrl     String?
+  coverUrl    String?
+
+  themeId     String  @default("minimal")
+  themeConfig Json    @default("{}")
+
+  // SEO
+  metaTitle       String?
+  metaDescription String?
+
+  // Tracking pixels (installed on every storefront page)
+  metaPixelId       String?
+  metaAdAccountId   String?
+  ga4MeasurementId  String?
+
+  // Pickup address (for SwiftShip shipment creation)
+  pickupName    String?
+  pickupPhone   String?
+  pickupLine1   String?
+  pickupLine2   String?
+  pickupCity    String?
+  pickupState   String?
+  pickupPincode String?
+
+  currency  String  @default("INR")
+  timezone  String  @default("Asia/Kolkata")
+  isLive    Boolean @default(false)
+
+  // Onboarding checklist flags
+  catalogDone   Boolean @default(false)
+  paymentDone   Boolean @default(false)
+  shippingDone  Boolean @default(false)
+  adsDone       Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  products       Product[]
+  collections    Collection[]
+  customers      Customer[]
+  orders         Order[]
+  adCampaigns    AdCampaign[]
+  whatsappConfig WhatsappConfig?
+  coupons        Coupon[]
+
+  @@map("stores")
+}
+
+// ─────────────────────────────────────────────────────────────
+// CATALOG
+// ─────────────────────────────────────────────────────────────
+
+model Product {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id])
+
+  handle      String
+  title       String
+  description String?
+  status      ProductStatus @default(DRAFT)
+
+  // Media
+  images Json @default("[]") // [{url, alt, position}]
+
+  // Taxonomy
+  tags    String[] @default([])
+  hsnCode String?  // GST HSN code
+
+  // Category for RTO model signals
+  category String?
+
+  // Pricing (stored in paise for precision, displayed as rupees)
+  price     Decimal  @db.Decimal(12, 2)
+  compareAt Decimal? @db.Decimal(12, 2)
+  taxRate   Decimal  @db.Decimal(5, 2) @default(18)
+
+  // Physical (for SwiftShip rate shopping)
+  weight  Decimal? @db.Decimal(10, 3) // kg
+  length  Decimal? @db.Decimal(10, 2) // cm
+  breadth Decimal? @db.Decimal(10, 2)
+  height  Decimal? @db.Decimal(10, 2)
+
+  // Import source
+  sourceUrl  String? // original marketplace listing URL
+  sourceType String? // "amazon" | "flipkart" | "meesho" | "csv"
+
+  // AI enhancement flags
+  titleEnhanced   Boolean @default(false)
+  imagesEnhanced  Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  variants    ProductVariant[]
+  collections CollectionProduct[]
+  orderItems  OrderItem[]
+
+  @@unique([storeId, handle])
+  @@map("products")
+}
+
+model ProductVariant {
+  id        String  @id @default(cuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  title     String  // "Red / M"
+  sku       String?
+  price     Decimal  @db.Decimal(12, 2)
+  compareAt Decimal? @db.Decimal(12, 2)
+  stock     Int     @default(0)
+
+  // Variant attribute values
+  option1 String? // e.g. "Red"
+  option2 String? // e.g. "M"
+  option3 String?
+
+  imageUrl String?
+  weight   Decimal? @db.Decimal(10, 3)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("product_variants")
+}
+
+model Collection {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id])
+
+  handle      String
+  title       String
+  description String?
+  imageUrl    String?
+  position    Int     @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  products CollectionProduct[]
+
+  @@unique([storeId, handle])
+  @@map("collections")
+}
+
+model CollectionProduct {
+  collectionId String
+  productId    String
+  position     Int    @default(0)
+
+  collection Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  product    Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([collectionId, productId])
+  @@map("collection_products")
+}
+
+model Coupon {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id])
+
+  code        String
+  type        CouponType  // PERCENTAGE | FLAT | FREE_SHIPPING
+  value       Decimal     @db.Decimal(10, 2)
+  minOrderValue Decimal?  @db.Decimal(10, 2)
+  maxDiscount Decimal?    @db.Decimal(10, 2)
+  usageLimit  Int?
+  usageCount  Int         @default(0)
+
+  expiresAt DateTime?
+  isActive  Boolean   @default(true)
+  createdAt DateTime  @default(now())
+
+  @@unique([storeId, code])
+  @@map("coupons")
+}
+
+// ─────────────────────────────────────────────────────────────
+// CUSTOMER
+// ─────────────────────────────────────────────────────────────
+
+model Customer {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id])
+
+  phone  String
+  name   String?
+  email  String?
+
+  // RTO signals — updated on every order
+  orderCount Int @default(0)
+  rtoCount   Int @default(0)
+  // Lifetime value
+  totalSpend Decimal @db.Decimal(12, 2) @default(0)
+
+  // Meta attribution
+  fbclid String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  orders Order[]
+
+  @@unique([storeId, phone])
+  @@map("customers")
+}
+
+// ─────────────────────────────────────────────────────────────
+// ORDERS
+// ─────────────────────────────────────────────────────────────
+
+model Order {
+  id         String   @id @default(cuid())
+  storeId    String
+  store      Store    @relation(fields: [storeId], references: [id])
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id])
+
+  orderNumber   String       // display: BS-2412-00001
+  status        OrderStatus  @default(PENDING)
+  paymentMode   PaymentMode
+  paymentStatus PaymentStatus @default(PENDING)
+
+  // Gateway
+  gatewayOrderId   String?
+  gatewayPaymentId String?
+
+  // Pricing (all in INR)
+  subtotal Decimal @db.Decimal(12, 2)
+  discount Decimal @db.Decimal(12, 2) @default(0)
+  shipping Decimal @db.Decimal(12, 2) @default(0)
+  tax      Decimal @db.Decimal(12, 2) @default(0)
+  total    Decimal @db.Decimal(12, 2)
+
+  // Partial COD advance
+  codAdvance Decimal @db.Decimal(12, 2) @default(0)
+
+  // Shipping address
+  shippingName    String
+  shippingPhone   String
+  shippingLine1   String
+  shippingLine2   String?
+  shippingCity    String
+  shippingState   String
+  shippingPincode String
+
+  // RTO intelligence
+  rtoScore Int?     // 0–100 from scoring engine
+  rtoRisk  RtoRisk  @default(MEDIUM)
+
+  // Scoring action taken
+  rtoAction String? // "confirm" | "whatsapp_confirm" | "partial_cod" | "hold"
+
+  // Ad attribution
+  fbclid      String?
+  utmSource   String?
+  utmMedium   String?
+  utmCampaign String?
+  utmContent  String?
+
+  // Coupon
+  couponCode     String?
+  couponDiscount Decimal @db.Decimal(12, 2) @default(0)
+
+  cancelReason String?
+  notes        String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  items      OrderItem[]
+  shipment   Shipment?
+  rtoEvents  RtoEvent[]
+  fee        PlatformFee?
+
+  @@map("orders")
+}
+
+model OrderItem {
+  id        String  @id @default(cuid())
+  orderId   String
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+  variantId String?
+
+  title        String
+  variantTitle String?
+  sku          String?
+  price        Decimal @db.Decimal(12, 2)
+  quantity     Int
+  imageUrl     String?
+
+  @@map("order_items")
+}
+
+// ─────────────────────────────────────────────────────────────
+// SHIPPING (SwiftShip integration)
+// ─────────────────────────────────────────────────────────────
+
+model Shipment {
+  id      String @id @default(cuid())
+  orderId String @unique
+  order   Order  @relation(fields: [orderId], references: [id])
+
+  // SwiftShip identifiers
+  swiftshipId String? @unique
+  awb         String? @unique
+  courier     String? // "delhivery" | "xpressbees" | "ecom" | "shadowfax" | "sendit_fleet"
+
+  status ShipmentStatus @default(PENDING)
+
+  // Rates
+  chargedWeight Decimal? @db.Decimal(10, 3) // kg (may differ from declared)
+  shippingCost  Decimal? @db.Decimal(12, 2)
+  codAmount     Decimal? @db.Decimal(12, 2)
+
+  // COD remittance lifecycle
+  codCollected  Boolean   @default(false)
+  codRemitted   Boolean   @default(false)
+  codRemittedAt DateTime?
+  codSettledAt  DateTime?
+
+  // Documents
+  labelUrl    String?
+  manifestId  String?
+  trackingUrl String?
+
+  // Timeline
+  pickupDate   DateTime?
+  deliveredAt  DateTime?
+  rtoAt        DateTime?
+
+  // Raw SwiftShip tracking events (stored as JSON for audit)
+  trackingEvents Json @default("[]")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  ndrEvents NdrEvent[]
+
+  @@map("shipments")
+}
+
+model NdrEvent {
+  id         String   @id @default(cuid())
+  shipmentId String
+  shipment   Shipment @relation(fields: [shipmentId], references: [id])
+
+  // NDR details
+  reason      String  // "customer_unavailable" | "wrong_address" | "refused" | "not_found"
+  attempt     Int     @default(1)
+  courierNote String?
+
+  // Resolution
+  resolvedVia String?   // "whatsapp_confirm" | "reschedule" | "prepaid_convert" | "rto"
+  resolvedAt  DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@map("ndr_events")
+}
+
+// ─────────────────────────────────────────────────────────────
+// RTO INTELLIGENCE
+// ─────────────────────────────────────────────────────────────
+
+model RtoEvent {
+  id      String @id @default(cuid())
+  orderId String
+  order   Order  @relation(fields: [orderId], references: [id])
+
+  scoreAt  DateTime @default(now())
+  score    Int      // 0–100 (higher = higher RTO risk)
+
+  // Input signals used for scoring
+  pincodeRiskScore  Int?     // from SwiftShip pincode history
+  phoneValidity     Int?     // 0–100 from Truecaller/validation
+  orderValue        Decimal? @db.Decimal(12, 2)
+  timeOfDay         Int?     // 0–23 hour
+  dayOfWeek         Int?     // 0–6
+  customerRtoCount  Int?     // past RTOs from this customer
+  customerOrderCount Int?    // total past orders
+  productCategory   String?
+
+  // Rule that fired
+  rule   String? // "pincode_block" | "ml_model" | "phone_invalid"
+  action String? // action taken based on score
+
+  @@map("rto_events")
+}
+
+// Pincode risk table — populated from SwiftShip network data (daily batch)
+model PincodeRisk {
+  pincode          String @id
+  rtoRate          Decimal @db.Decimal(5, 4) // e.g. 0.2300 = 23%
+  deliveryRate     Decimal @db.Decimal(5, 4)
+  avgAttempts      Decimal @db.Decimal(4, 2)
+  codAvailable     Boolean @default(true)
+  topCourier       String?
+  sampleSize       Int     @default(0) // shipments in last 90 days
+  lastUpdated      DateTime @default(now())
+
+  @@map("pincode_risk")
+}
+
+// ─────────────────────────────────────────────────────────────
+// BILLING
+// ─────────────────────────────────────────────────────────────
+
+model PlatformFee {
+  id      String @id @default(cuid())
+  orderId String @unique
+  order   Order  @relation(fields: [orderId], references: [id])
+
+  deliveredAmount Decimal @db.Decimal(12, 2) // GMV after returns
+  feeRate         Decimal @db.Decimal(5, 4)  // 0.0350 = 3.5%
+  feeAmount       Decimal @db.Decimal(12, 2)
+  gstAmount       Decimal @db.Decimal(12, 2) // 18% GST on fee
+  totalCharged    Decimal @db.Decimal(12, 2)
+
+  status     FeeStatus @default(PENDING)
+  deductedAt DateTime?
+  invoiceNo  String?
+
+  createdAt DateTime @default(now())
+
+  @@map("platform_fees")
+}
+
+// ─────────────────────────────────────────────────────────────
+// ADS ENGINE
+// ─────────────────────────────────────────────────────────────
+
+model AdCampaign {
+  id      String @id @default(cuid())
+  storeId String
+  store   Store  @relation(fields: [storeId], references: [id])
+
+  platform   AdPlatform
+  externalId String?    // Meta campaign_id or Google campaign_id
+
+  name      String
+  status    CampaignStatus @default(DRAFT)
+  objective String?        // "CONVERSIONS" | "CATALOG_SALES" | "RETARGETING"
+  template  String?        // "advantage_plus" | "catalog_retarget" | "lookalike"
+
+  // Budget (INR)
+  dailyBudget    Decimal? @db.Decimal(12, 2)
+  lifetimeBudget Decimal? @db.Decimal(12, 2)
+
+  // Performance (synced daily from Meta/Google)
+  spend          Decimal @db.Decimal(12, 2) @default(0)
+  impressions    Int     @default(0)
+  clicks         Int     @default(0)
+  purchases      Int     @default(0)
+  deliveredRevenue Decimal @db.Decimal(12, 2) @default(0) // after RTO
+  rtoLoss        Decimal @db.Decimal(12, 2) @default(0)
+
+  // Derived (computed on sync)
+  deliveredRoas  Decimal? @db.Decimal(8, 4) // deliveredRevenue / spend
+  cpa            Decimal? @db.Decimal(12, 2) // spend / purchases
+
+  startDate DateTime?
+  endDate   DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  adSets AdSet[]
+
+  @@map("ad_campaigns")
+}
+
+model AdSet {
+  id         String     @id @default(cuid())
+  campaignId String
+  campaign   AdCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  externalId  String?
+  name        String
+  status      CampaignStatus @default(DRAFT)
+  targeting   Json   @default("{}") // audience targeting config
+  dailyBudget Decimal? @db.Decimal(12, 2)
+
+  // Performance
+  spend           Decimal @db.Decimal(12, 2) @default(0)
+  purchases       Int     @default(0)
+  deliveredRevenue Decimal @db.Decimal(12, 2) @default(0)
+  rtoRate         Decimal? @db.Decimal(5, 4)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("ad_sets")
+}
+
+// ─────────────────────────────────────────────────────────────
+// WHATSAPP & RETENTION
+// ─────────────────────────────────────────────────────────────
+
+model WhatsappConfig {
+  id      String @id @default(cuid())
+  storeId String @unique
+  store   Store  @relation(fields: [storeId], references: [id])
+
+  bsp           String  @default("gupshup") // "gupshup" | "interakt" | "wati"
+  phoneNumberId String?
+  wabaId        String?
+  accessToken   String? // stored encrypted
+
+  // Template IDs registered with BSP
+  templates Json @default("{}")
+  // {
+  //   "order_confirm": "template_id",
+  //   "shipping_update": "template_id",
+  //   "cod_confirm": "template_id",
+  //   "ndr_rescue": "template_id",
+  //   "cart_recovery": "template_id"
+  // }
+
+  isActive  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("whatsapp_configs")
+}
+
+model WhatsappMessage {
+  id      String @id @default(cuid())
+  storeId String
+
+  to           String // E.164 phone e.g. +919876543210
+  type         WaMessageType
+  templateName String?
+  content      Json   // template variables
+
+  status     WaMessageStatus @default(QUEUED)
+  externalId String?         // BSP message ID
+  failReason String?
+
+  createdAt DateTime  @default(now())
+  sentAt    DateTime?
+  readAt    DateTime?
+
+  @@map("whatsapp_messages")
+}
+
+// ─────────────────────────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────────────────────────
+
+enum KycStatus {
+  PENDING
+  SUBMITTED
+  VERIFIED
+  REJECTED
+}
+
+enum Plan {
+  GROWTH      // 3.5% + GST on delivered GMV — default
+  SCALE       // ₹24,999/mo + 1% — ₹50L+/yr brands
+  SELF_SERVE  // ₹1,999/mo — platform only, no managed ads
+}
+
+enum ProductStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  RTO_INITIATED
+  RTO_DELIVERED
+}
+
+enum PaymentMode {
+  PREPAID      // UPI / cards
+  COD
+  PARTIAL_COD  // e.g. ₹99 advance + COD balance
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum RtoRisk {
+  LOW    // score 0–30  → auto-confirm
+  MEDIUM // score 31–70 → WhatsApp OTP confirm
+  HIGH   // score 71–100 → force partial-COD or block COD
+}
+
+enum ShipmentStatus {
+  PENDING
+  LABEL_CREATED
+  PICKED_UP
+  IN_TRANSIT
+  OUT_FOR_DELIVERY
+  DELIVERED
+  NDR
+  RTO_INITIATED
+  RTO_IN_TRANSIT
+  RTO_DELIVERED
+}
+
+enum AdPlatform {
+  META
+  GOOGLE
+}
+
+enum CampaignStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+  COMPLETED
+}
+
+enum CouponType {
+  PERCENTAGE
+  FLAT
+  FREE_SHIPPING
+}
+
+enum FeeStatus {
+  PENDING
+  DEDUCTED
+  WAIVED
+}
+
+enum WaMessageType {
+  ORDER_CONFIRM
+  SHIPPING_UPDATE
+  COD_CONFIRM
+  NDR_RESCUE
+  CART_RECOVERY
+  BROADCAST
+}
+
+enum WaMessageStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+}

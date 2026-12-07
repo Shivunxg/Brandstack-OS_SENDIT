@@ -1,0 +1,189 @@
+import { FastifyPluginAsync } from "fastify";
+import { z } from "zod";
+import { ProductStatus } from "@brandstack/db";
+
+export const productRoutes: FastifyPluginAsync = async (fastify) => {
+
+  // GET /products?store=slug — public storefront listing
+  fastify.get("/", async (request) => {
+    const { store, collection, page = "1", limit = "24" } = request.query as Record<string, string>;
+
+    if (!store) throw fastify.httpErrors.badRequest("store slug required");
+
+    const storeRecord = await fastify.db.store.findUnique({ where: { slug: store } });
+    if (!storeRecord) throw fastify.httpErrors.notFound("Store not found");
+
+    const skip = (Number(page) - 1) * Number(limit);
+
+    const where = {
+      storeId: storeRecord.id,
+      status: ProductStatus.ACTIVE,
+      ...(collection && {
+        collections: { some: { collection: { handle: collection } } },
+      }),
+    };
+
+    const [products, total] = await fastify.db.$transaction([
+      fastify.db.product.findMany({
+        where,
+        include: { variants: true },
+        orderBy: { createdAt: "desc" },
+        skip,
+        take: Number(limit),
+      }),
+      fastify.db.product.count({ where }),
+    ]);
+
+    return { ok: true, data: { products, total, page: Number(page), limit: Number(limit) } };
+  });
+
+  // GET /products/:handle?store=slug
+  fastify.get("/:handle", async (request) => {
+    const { handle } = request.params as { handle: string };
+    const { store } = request.query as { store: string };
+
+    if (!store) throw fastify.httpErrors.badRequest("store slug required");
+
+    const storeRecord = await fastify.db.store.findUnique({ where: { slug: store } });
+    if (!storeRecord) throw fastify.httpErrors.notFound("Store not found");
+
+    const product = await fastify.db.product.findUnique({
+      where: { storeId_handle: { storeId: storeRecord.id, handle } },
+      include: { variants: true, collections: { include: { collection: true } } },
+    });
+
+    if (!product || product.status !== ProductStatus.ACTIVE) {
+      throw fastify.httpErrors.notFound("Product not found");
+    }
+
+    return { ok: true, data: product };
+  });
+
+  // POST /products — seller creates product (authenticated)
+  fastify.post("/", {
+    preHandler: [fastify.authenticate],
+    schema: {
+      body: z.object({
+        title: z.string().min(1),
+        description: z.string().optional(),
+        price: z.number().positive(),
+        compareAt: z.number().positive().optional(),
+        images: z.array(z.object({ url: z.string().url(), alt: z.string().optional(), position: z.number() })).default([]),
+        tags: z.array(z.string()).default([]),
+        hsnCode: z.string().optional(),
+        category: z.string().optional(),
+        weight: z.number().positive().optional(),
+        variants: z.array(z.object({
+          title: z.string(),
+          sku: z.string().optional(),
+          price: z.number().positive(),
+          stock: z.number().int().min(0).default(0),
+          option1: z.string().optional(),
+          option2: z.string().optional(),
+        })).default([]),
+      }),
+    },
+  }, async (request, reply) => {
+    const { sellerId } = request.user as { sellerId: string };
+    const body = request.body as z.infer<typeof productBodySchema>;
+
+    const store = await fastify.db.store.findUnique({ where: { sellerId } });
+    if (!store) throw fastify.httpErrors.notFound("Store not found");
+
+    // Generate handle from title
+    const baseHandle = body.title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+
+    // Ensure uniqueness
+    const existing = await fastify.db.product.count({
+      where: { storeId: store.id, handle: { startsWith: baseHandle } },
+    });
+    const handle = existing > 0 ? `${baseHandle}-${existing + 1}` : baseHandle;
+
+    const product = await fastify.db.product.create({
+      data: {
+        storeId: store.id,
+        handle,
+        title: body.title,
+        description: body.description,
+        price: body.price,
+        compareAt: body.compareAt,
+        images: body.images,
+        tags: body.tags,
+        hsnCode: body.hsnCode,
+        category: body.category,
+        weight: body.weight,
+        variants: {
+          create: body.variants.length > 0
+            ? body.variants
+            : [{ title: "Default", price: body.price, stock: 0 }],
+        },
+      },
+      include: { variants: true },
+    });
+
+    return reply.code(201).send({ ok: true, data: product });
+  });
+
+  // PATCH /products/:id
+  fastify.patch("/:id", {
+    preHandler: [fastify.authenticate],
+  }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const { sellerId } = request.user as { sellerId: string };
+    const body = request.body as Partial<Record<string, unknown>>;
+
+    const store = await fastify.db.store.findUnique({ where: { sellerId } });
+    if (!store) throw fastify.httpErrors.notFound("Store not found");
+
+    const product = await fastify.db.product.findFirst({
+      where: { id, storeId: store.id },
+    });
+    if (!product) throw fastify.httpErrors.notFound("Product not found");
+
+    const updated = await fastify.db.product.update({
+      where: { id },
+      data: body,
+      include: { variants: true },
+    });
+
+    return reply.send({ ok: true, data: updated });
+  });
+
+  // DELETE /products/:id
+  fastify.delete("/:id", {
+    preHandler: [fastify.authenticate],
+  }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const { sellerId } = request.user as { sellerId: string };
+
+    const store = await fastify.db.store.findUnique({ where: { sellerId } });
+    if (!store) throw fastify.httpErrors.notFound("Store not found");
+
+    await fastify.db.product.deleteMany({ where: { id, storeId: store.id } });
+
+    return reply.send({ ok: true, data: { deleted: true } });
+  });
+};
+
+const productBodySchema = z.object({
+  title: z.string().min(1),
+  description: z.string().optional(),
+  price: z.number().positive(),
+  compareAt: z.number().positive().optional(),
+  images: z.array(z.object({ url: z.string(), alt: z.string().optional(), position: z.number() })).default([]),
+  tags: z.array(z.string()).default([]),
+  hsnCode: z.string().optional(),
+  category: z.string().optional(),
+  weight: z.number().positive().optional(),
+  variants: z.array(z.object({
+    title: z.string(),
+    sku: z.string().optional(),
+    price: z.number().positive(),
+    stock: z.number().int().min(0).default(0),
+    option1: z.string().optional(),
+    option2: z.string().optional(),
+  })).default([]),
+});
