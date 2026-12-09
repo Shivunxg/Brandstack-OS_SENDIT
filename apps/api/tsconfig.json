@@ -2,9 +2,9 @@
   "extends": "@brandstack/config/tsconfig",
   "compilerOptions": {
     "outDir": "dist",
-    "rootDir": "src",
+    "rootDir": ".",
     "module": "CommonJS",
     "moduleResolution": "Node"
   },
-  "include": ["src"]
+  "include": ["src", "api"]
 }
