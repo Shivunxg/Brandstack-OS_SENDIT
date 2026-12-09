@@ -149,7 +149,7 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
 
     const { email, password } = parsed.data;
 
-    const { data, error } = await fastify.supabase.auth.signInWithPassword({ email, password });
+    const { data, error } = await fastify.supabaseAuth.auth.signInWithPassword({ email, password });
 
     if (error || !data.user) {
       return reply.code(401).send({ ok: false, error: "Invalid email or password." });
