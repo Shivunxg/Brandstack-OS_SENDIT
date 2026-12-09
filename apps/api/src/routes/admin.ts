@@ -433,8 +433,8 @@ export const adminRoutes: FastifyPluginAsync = async (fastify) => {
             supabase: { connected: !!process.env.SUPABASE_URL },
           },
           plans: [
-            { name: "GROWTH",    fee: "3.5% + GST",         description: "Commission on delivered GMV — default" },
-            { name: "SCALE",     fee: "₹24,999/mo + 1%",    description: "For ₹50L+/yr brands" },
+            { name: "GROWTH",    fee: "12% on ad spend",    description: "Platform + managed Meta ads — default" },
+            { name: "SCALE",     fee: "₹24,999/mo + 12%",   description: "For ₹50L+/yr brands — dedicated GM" },
             { name: "SELF_SERVE",fee: "₹1,999/mo",          description: "Platform only, no managed ads" },
           ],
           counts: { sellers: sellerCount, stores: storeCount, products: productCount, orders: orderCount },
