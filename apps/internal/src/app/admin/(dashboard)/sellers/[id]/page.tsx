@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import Link from "next/link";
 import { apiFetch } from "@/lib/api";
+import { SellerActionBar } from "./SellerActionBar";
 
 const TABS = ["overview", "orders", "products", "ads", "whatsapp"] as const;
 type Tab = (typeof TABS)[number];
@@ -101,9 +102,16 @@ export default async function AdminSellerDetailPage({
             )}
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Badge value={seller.kycStatus} />
           <Badge value={seller.plan} />
+          <SellerActionBar
+            sellerId={seller.id}
+            kycStatus={seller.kycStatus}
+            plan={seller.plan}
+            isLive={seller.store?.isLive ?? false}
+            hasStore={!!seller.store}
+          />
         </div>
       </div>
 
@@ -112,7 +120,7 @@ export default async function AdminSellerDetailPage({
         <StatCard label="GMV" value={`₹${Number(stats.gmv).toLocaleString("en-IN")}`} />
         <StatCard label="Orders" value={stats.totalOrders.toLocaleString()} />
         <StatCard label="Delivery Rate" value={`${stats.deliveryRate}%`} sub={`${stats.deliveredOrders} delivered`} />
-        <StatCard label="Platform Fees" value={`₹${Number(stats.platformFees).toLocaleString("en-IN")}`} />
+        <StatCard label="Ad Spend Fees" value={`₹${Number(stats.adSpendFees).toLocaleString("en-IN")}`} />
         <StatCard label="Ad Spend" value={`₹${Number(stats.totalAdSpend).toLocaleString("en-IN")}`} sub={`${stats.adCampaigns} campaigns`} />
       </div>
 

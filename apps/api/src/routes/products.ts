@@ -29,7 +29,7 @@ export const productRoutes: FastifyPluginAsync = async (fastify) => {
     const [products, total] = await fastify.db.$transaction([
       fastify.db.product.findMany({
         where,
-        include: { variants: true },
+        include: { variants: true, collections: { select: { collectionId: true } } },
         orderBy: { createdAt: "desc" },
         skip,
         take: Number(limit),
@@ -165,6 +165,79 @@ export const productRoutes: FastifyPluginAsync = async (fastify) => {
     });
 
     return reply.send({ ok: true, data: updated });
+  });
+
+  // POST /products/:id/variants
+  fastify.post("/:id/variants", {
+    preHandler: [fastify.authenticate],
+  }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const { sellerId } = request.user as { sellerId: string };
+    const store = await fastify.db.store.findUnique({ where: { sellerId } });
+    if (!store) throw fastify.httpErrors.notFound("Store not found");
+    const product = await fastify.db.product.findFirst({ where: { id, storeId: store.id } });
+    if (!product) throw fastify.httpErrors.notFound("Product not found");
+
+    const body = z.object({
+      title: z.string().min(1),
+      sku: z.string().optional(),
+      price: z.number().positive(),
+      stock: z.number().int().min(0).default(0),
+      option1: z.string().optional(),
+      option2: z.string().optional(),
+    }).safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ ok: false, error: body.error.flatten() });
+
+    const variant = await fastify.db.productVariant.create({
+      data: { productId: id, ...body.data },
+    });
+    return reply.code(201).send({ ok: true, data: variant });
+  });
+
+  // PATCH /products/:id/variants/:variantId
+  fastify.patch("/:id/variants/:variantId", {
+    preHandler: [fastify.authenticate],
+  }, async (request, reply) => {
+    const { id, variantId } = request.params as { id: string; variantId: string };
+    const { sellerId } = request.user as { sellerId: string };
+    const store = await fastify.db.store.findUnique({ where: { sellerId } });
+    if (!store) throw fastify.httpErrors.notFound("Store not found");
+    const product = await fastify.db.product.findFirst({ where: { id, storeId: store.id } });
+    if (!product) throw fastify.httpErrors.notFound("Product not found");
+
+    const body = z.object({
+      title: z.string().min(1).optional(),
+      sku: z.string().nullable().optional(),
+      price: z.number().positive().optional(),
+      stock: z.number().int().min(0).optional(),
+      option1: z.string().nullable().optional(),
+      option2: z.string().nullable().optional(),
+    }).safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ ok: false, error: body.error.flatten() });
+
+    const variant = await fastify.db.productVariant.update({
+      where: { id: variantId },
+      data: body.data,
+    });
+    return { ok: true, data: variant };
+  });
+
+  // DELETE /products/:id/variants/:variantId
+  fastify.delete("/:id/variants/:variantId", {
+    preHandler: [fastify.authenticate],
+  }, async (request, reply) => {
+    const { id, variantId } = request.params as { id: string; variantId: string };
+    const { sellerId } = request.user as { sellerId: string };
+    const store = await fastify.db.store.findUnique({ where: { sellerId } });
+    if (!store) throw fastify.httpErrors.notFound("Store not found");
+    const product = await fastify.db.product.findFirst({ where: { id, storeId: store.id } });
+    if (!product) throw fastify.httpErrors.notFound("Product not found");
+
+    const count = await fastify.db.productVariant.count({ where: { productId: id } });
+    if (count <= 1) return reply.code(400).send({ ok: false, error: "Cannot delete the last variant" });
+
+    await fastify.db.productVariant.delete({ where: { id: variantId } });
+    return { ok: true, data: { deleted: true } };
   });
 
   // DELETE /products/:id

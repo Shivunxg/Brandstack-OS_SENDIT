@@ -160,6 +160,25 @@ export const adminRoutes: FastifyPluginAsync = async (fastify) => {
     }
   );
 
+  fastify.patch(
+    "/sellers/:sellerId/store",
+    { preHandler: [fastify.authenticate, requireRole("ADMIN")] },
+    async (request, reply) => {
+      const { sellerId } = request.params as { sellerId: string };
+      const body = z.object({ isLive: z.boolean() }).safeParse(request.body);
+      if (!body.success) return reply.code(400).send({ ok: false, error: body.error.flatten() });
+
+      const store = await fastify.db.store.findUnique({ where: { sellerId } });
+      if (!store) return reply.code(404).send({ ok: false, error: "Store not found" });
+
+      const updated = await fastify.db.store.update({
+        where: { id: store.id },
+        data: { isLive: body.data.isLive },
+      });
+      return { ok: true, data: updated };
+    }
+  );
+
   // ── Orders (cross-seller) ─────────────────────────────────
 
   fastify.get(
@@ -214,7 +233,7 @@ export const adminRoutes: FastifyPluginAsync = async (fastify) => {
         fastify.db.order.count(),
         fastify.db.order.count({ where: { status: "DELIVERED" } }),
         fastify.db.order.aggregate({ _sum: { total: true } }),
-        fastify.db.platformFee.aggregate({ _sum: { totalCharged: true } }),
+        fastify.db.adSpendInvoice.aggregate({ _sum: { totalCharged: true } }),
       ]);
 
       return {

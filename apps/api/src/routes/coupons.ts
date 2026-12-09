@@ -101,22 +101,38 @@ export const couponRoutes: FastifyPluginAsync = async (fastify) => {
     return reply.send({ ok: true });
   });
 
-  // POST /coupons/apply — validate a coupon code against an order total (read-only, no side effects)
-  fastify.post("/apply", { preHandler: [fastify.authenticate] }, async (request, reply) => {
-    const { sellerId } = request.user as { sellerId: string };
+  // POST /coupons/apply — validate a coupon code against an order total (public, no side effects)
+  // Accepts either { storeSlug } (storefront) or authenticated seller session
+  fastify.post("/apply", async (request, reply) => {
     const schema = z.object({
       code:       z.string().min(1),
       orderTotal: z.number().positive(),
+      storeSlug:  z.string().optional(),
     });
     const parsed = schema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ ok: false, error: parsed.error.flatten() });
 
-    const store = await fastify.db.store.findUnique({ where: { sellerId }, select: { id: true } });
-    if (!store) throw fastify.httpErrors.notFound("Store not found");
+    let storeId: string;
+    if (parsed.data.storeSlug) {
+      const store = await fastify.db.store.findUnique({ where: { slug: parsed.data.storeSlug }, select: { id: true } });
+      if (!store) return reply.code(404).send({ ok: false, error: "Store not found" });
+      storeId = store.id;
+    } else {
+      // Fallback: authenticated seller
+      try {
+        await (fastify.authenticate as Function)(request, reply);
+      } catch {
+        return reply.code(401).send({ ok: false, error: "Provide storeSlug or authenticate" });
+      }
+      const { sellerId } = request.user as { sellerId: string };
+      const store = await fastify.db.store.findUnique({ where: { sellerId }, select: { id: true } });
+      if (!store) return reply.code(404).send({ ok: false, error: "Store not found" });
+      storeId = store.id;
+    }
 
     const { code, orderTotal } = parsed.data;
     const coupon = await fastify.db.coupon.findFirst({
-      where: { storeId: store.id, code, isActive: true },
+      where: { storeId, code, isActive: true },
     });
 
     if (!coupon) return reply.code(404).send({ ok: false, error: "Invalid coupon code" });

@@ -14,6 +14,9 @@ export default function EditProductPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [storeSlug, setStoreSlug] = useState("");
+  const [collections, setCollections] = useState<Array<{ id: string; title: string; handle: string }>>([]);
+  const [productCollectionIds, setProductCollectionIds] = useState<string[]>([]);
+  const [variantSaving, setVariantSaving] = useState<string | null>(null);
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -35,6 +38,11 @@ export default function EditProductPage() {
     fetch(`${API}/auth/me`, { headers: { Authorization: `Bearer ${token}` } })
       .then((r) => r.json())
       .then(({ data }) => setStoreSlug(data?.store?.slug ?? ""));
+
+    // Load collections
+    fetch(`${API}/collections`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => r.json())
+      .then((d) => setCollections(d.data ?? []));
 
     // Load product
     fetch(`${API}/products/mine?limit=200`, { headers: { Authorization: `Bearer ${token}` } })
@@ -63,12 +71,80 @@ export default function EditProductPage() {
             option2: v.option2 ?? "",
           }))
         );
+        // Set which collections this product belongs to
+        const collectionIds = (p.collections ?? []).map((c: { collectionId: string }) => c.collectionId);
+        setProductCollectionIds(collectionIds);
         setLoading(false);
       });
   }, [id, router]);
 
   function updateVariant(i: number, field: keyof Variant, val: string) {
     setVariants((prev) => prev.map((v, idx) => (idx === i ? { ...v, [field]: val } : v)));
+  }
+
+  async function saveVariant(i: number) {
+    const v = variants[i];
+    if (!v) return;
+    const token = localStorage.getItem("bs_token");
+    setVariantSaving(v.id ?? `new-${i}`);
+    try {
+      if (v.id) {
+        const res = await fetch(`${API}/products/${id}/variants/${v.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ title: v.title, sku: v.sku || null, price: parseFloat(v.price), stock: parseInt(v.stock) }),
+        });
+        const data = await res.json();
+        if (res.ok) setVariants((prev) => prev.map((x, idx) => idx === i ? { ...x, id: data.data.id } : x));
+      } else {
+        const res = await fetch(`${API}/products/${id}/variants`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ title: v.title, sku: v.sku || undefined, price: parseFloat(v.price), stock: parseInt(v.stock) }),
+        });
+        const data = await res.json();
+        if (res.ok) setVariants((prev) => prev.map((x, idx) => idx === i ? { ...x, id: data.data.id } : x));
+      }
+    } finally {
+      setVariantSaving(null);
+    }
+  }
+
+  async function deleteVariant(i: number) {
+    const v = variants[i];
+    if (!v) return;
+    if (variants.length <= 1) { setError("Cannot delete the last variant"); return; }
+    const token = localStorage.getItem("bs_token");
+    if (v.id) {
+      await fetch(`${API}/products/${id}/variants/${v.id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    }
+    setVariants((prev) => prev.filter((_, idx) => idx !== i));
+  }
+
+  function addVariant() {
+    setVariants((prev) => [...prev, { title: "", sku: "", price: price, stock: "0", option1: "", option2: "" }]);
+  }
+
+  async function toggleCollection(colId: string) {
+    const token = localStorage.getItem("bs_token");
+    const inCollection = productCollectionIds.includes(colId);
+    if (inCollection) {
+      await fetch(`${API}/collections/${colId}/products/${id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      setProductCollectionIds((prev) => prev.filter((x) => x !== colId));
+    } else {
+      await fetch(`${API}/collections/${colId}/products`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ productId: id }),
+      });
+      setProductCollectionIds((prev) => [...prev, colId]);
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -257,35 +333,96 @@ export default function EditProductPage() {
           <p className="text-xs text-gray-400">One URL per line. First image is the thumbnail.</p>
         </section>
 
-        {/* Variants (read-only display for now — editing variants requires separate endpoints) */}
-        {variants.length > 0 && (
-          <section className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm space-y-3">
+        {/* Variants */}
+        <section className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm space-y-3">
+          <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-gray-700 uppercase tracking-wide">Variants</h2>
-            <p className="text-xs text-gray-400">To add or remove variants, use the API directly (variant CRUD endpoints coming soon).</p>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="border-b text-xs text-gray-500">
-                  <tr>
-                    <th className="pb-2 text-left font-medium">Title</th>
-                    <th className="pb-2 text-left font-medium">SKU</th>
-                    <th className="pb-2 text-right font-medium">Price</th>
-                    <th className="pb-2 text-right font-medium">Stock</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-50">
-                  {variants.map((v, i) => (
-                    <tr key={i}>
-                      <td className="py-2 text-gray-700">{v.title || "Default"}</td>
-                      <td className="py-2 font-mono text-xs text-gray-400">{v.sku || "—"}</td>
-                      <td className="py-2 text-right tabular-nums">₹{Number(v.price).toLocaleString("en-IN")}</td>
-                      <td className={`py-2 text-right tabular-nums font-medium ${Number(v.stock) === 0 ? "text-red-500" : "text-gray-700"}`}>
-                        {v.stock}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <button
+              type="button"
+              onClick={addVariant}
+              className="text-xs font-medium text-brand-600 hover:text-brand-800"
+            >
+              + Add variant
+            </button>
+          </div>
+          <div className="space-y-3">
+            {variants.map((v, i) => (
+              <div key={v.id ?? `new-${i}`} className="grid grid-cols-12 gap-2 items-center">
+                <input
+                  value={v.title}
+                  onChange={(e) => updateVariant(i, "title", e.target.value)}
+                  placeholder="Title (e.g. Red / M)"
+                  className="col-span-3 rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-300"
+                />
+                <input
+                  value={v.sku}
+                  onChange={(e) => updateVariant(i, "sku", e.target.value)}
+                  placeholder="SKU"
+                  className="col-span-2 rounded-lg border border-gray-200 px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-brand-300"
+                />
+                <div className="col-span-2 flex items-center gap-1 rounded-lg border border-gray-200 px-2 py-2 text-sm">
+                  <span className="text-gray-400 text-xs">₹</span>
+                  <input
+                    type="number" value={v.price}
+                    onChange={(e) => updateVariant(i, "price", e.target.value)}
+                    className="w-full focus:outline-none text-sm"
+                    min="0" step="0.01"
+                  />
+                </div>
+                <div className="col-span-2 flex items-center gap-1 rounded-lg border border-gray-200 px-2 py-2 text-sm">
+                  <span className="text-gray-400 text-xs">qty</span>
+                  <input
+                    type="number" value={v.stock}
+                    onChange={(e) => updateVariant(i, "stock", e.target.value)}
+                    className="w-full focus:outline-none text-sm"
+                    min="0"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => saveVariant(i)}
+                  disabled={variantSaving === (v.id ?? `new-${i}`)}
+                  className="col-span-2 rounded-lg bg-gray-100 px-2 py-2 text-xs font-medium text-gray-600 hover:bg-gray-200 disabled:opacity-50"
+                >
+                  {variantSaving === (v.id ?? `new-${i}`) ? "…" : v.id ? "Save" : "Create"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => deleteVariant(i)}
+                  className="col-span-1 text-xs text-red-400 hover:text-red-600 text-center"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
+          <p className="text-xs text-gray-400">Changes are saved per-variant. Use Save/Create to persist each row.</p>
+        </section>
+
+        {/* Collections */}
+        {collections.length > 0 && (
+          <section className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm space-y-3">
+            <h2 className="text-sm font-semibold text-gray-700 uppercase tracking-wide">Collections</h2>
+            <div className="flex flex-wrap gap-2">
+              {collections.map((col) => {
+                const inCol = productCollectionIds.includes(col.id);
+                return (
+                  <button
+                    key={col.id}
+                    type="button"
+                    onClick={() => toggleCollection(col.id)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-medium border transition-colors ${
+                      inCol
+                        ? "bg-brand-600 text-white border-brand-600"
+                        : "bg-white text-gray-600 border-gray-200 hover:border-brand-400"
+                    }`}
+                  >
+                    {col.title}
+                  </button>
+                );
+              })}
             </div>
+            <p className="text-xs text-gray-400">Click to add or remove this product from a collection.</p>
           </section>
         )}
 

@@ -46,8 +46,30 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
     });
 
     const subtotal = lineItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
-    const tax = Math.round(subtotal * 0.18 * 100) / 100;
-    const total = subtotal + tax;
+
+    // Apply coupon if provided
+    let discount = 0;
+    let couponId: string | undefined;
+    if (body.couponCode) {
+      const coupon = await fastify.db.coupon.findUnique({
+        where: { storeId_code: { storeId: store.id, code: body.couponCode.toUpperCase() } },
+      });
+      if (coupon && coupon.isActive &&
+          (!coupon.expiresAt || coupon.expiresAt > new Date()) &&
+          (!coupon.usageLimit || coupon.usageCount < coupon.usageLimit) &&
+          (!coupon.minOrderValue || subtotal >= Number(coupon.minOrderValue))) {
+        couponId = coupon.id;
+        if (coupon.type === "PERCENTAGE") {
+          discount = Math.round(subtotal * Number(coupon.value) / 100 * 100) / 100;
+          if (coupon.maxDiscount) discount = Math.min(discount, Number(coupon.maxDiscount));
+        } else if (coupon.type === "FLAT") {
+          discount = Math.min(Number(coupon.value), subtotal);
+        }
+      }
+    }
+
+    const tax = Math.round((subtotal - discount) * 0.18 * 100) / 100;
+    const total = subtotal - discount + tax;
 
     // RTO scoring (rules-based for P0, ML in P2)
     const { score, risk, action } = await scoreRtoRisk(fastify, {
@@ -91,6 +113,9 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
         shippingCity: body.address.city,
         shippingState: body.address.state,
         shippingPincode: body.address.pincode,
+        discount,
+        couponCode: body.couponCode?.toUpperCase() ?? null,
+        couponDiscount: discount,
         rtoScore: score,
         rtoRisk: risk as RtoRisk,
         rtoAction: action,
@@ -101,6 +126,14 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
       },
       include: { items: true },
     });
+
+    // Redeem coupon
+    if (couponId) {
+      await fastify.db.coupon.update({
+        where: { id: couponId },
+        data: { usageCount: { increment: 1 } },
+      });
+    }
 
     // Log RTO event
     await fastify.db.rtoEvent.create({

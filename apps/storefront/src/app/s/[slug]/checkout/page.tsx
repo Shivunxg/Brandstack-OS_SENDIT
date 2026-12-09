@@ -36,6 +36,11 @@ export default function CheckoutPage({ params }: { params: { slug: string } }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
+  const [couponCode, setCouponCode] = useState("");
+  const [couponApplying, setCouponApplying] = useState(false);
+  const [couponDiscount, setCouponDiscount] = useState(0);
+  const [couponError, setCouponError] = useState<string | null>(null);
+  const [appliedCode, setAppliedCode] = useState<string | null>(null);
 
   const [address, setAddress] = useState<AddressForm>({
     name: "", phone: "", line1: "", line2: "",
@@ -59,6 +64,37 @@ export default function CheckoutPage({ params }: { params: { slug: string } }) {
   }, []);
 
   const subtotal = cartItems.reduce((s, i) => s + i.price * i.quantity, 0);
+  const orderTotal = Math.max(0, subtotal - couponDiscount);
+
+  async function applyCoupon() {
+    if (!couponCode.trim()) return;
+    setCouponApplying(true);
+    setCouponError(null);
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/coupons/apply`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: couponCode.toUpperCase(), orderTotal: subtotal, storeSlug: params.slug }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Invalid coupon");
+      setCouponDiscount(data.data.discount);
+      setAppliedCode(couponCode.toUpperCase());
+    } catch (err) {
+      setCouponError(err instanceof Error ? err.message : "Invalid coupon");
+      setCouponDiscount(0);
+      setAppliedCode(null);
+    } finally {
+      setCouponApplying(false);
+    }
+  }
+
+  function removeCoupon() {
+    setCouponCode("");
+    setCouponDiscount(0);
+    setAppliedCode(null);
+    setCouponError(null);
+  }
 
   function handleAddressChange(e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) {
     setAddress((prev) => ({ ...prev, [e.target.name]: e.target.value }));
@@ -76,6 +112,7 @@ export default function CheckoutPage({ params }: { params: { slug: string } }) {
           items: cartItems.map((i) => ({ variantId: i.variantId, quantity: i.quantity })),
           address,
           paymentMode,
+          ...(appliedCode && { couponCode: appliedCode }),
         }),
       });
 
@@ -178,6 +215,34 @@ export default function CheckoutPage({ params }: { params: { slug: string } }) {
           </div>
         </div>
 
+        {/* Coupon */}
+        <div className="mt-4 rounded-xl bg-white p-6 shadow-sm">
+          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-500">Coupon Code</h2>
+          {appliedCode ? (
+            <div className="flex items-center justify-between rounded-lg bg-green-50 border border-green-200 px-4 py-2.5">
+              <span className="text-sm font-mono font-semibold text-green-700">{appliedCode} — ₹{couponDiscount.toLocaleString("en-IN")} off</span>
+              <button onClick={removeCoupon} className="text-xs text-red-500 hover:text-red-700 ml-3">Remove</button>
+            </div>
+          ) : (
+            <div className="flex gap-2">
+              <input
+                value={couponCode}
+                onChange={(e) => { setCouponCode(e.target.value.toUpperCase()); setCouponError(null); }}
+                placeholder="Enter coupon code"
+                className="flex-1 rounded-lg border border-gray-200 px-4 py-2.5 text-sm font-mono uppercase focus:outline-none focus:ring-2 focus:ring-brand-400"
+              />
+              <button
+                onClick={applyCoupon}
+                disabled={!couponCode.trim() || couponApplying}
+                className="rounded-lg bg-gray-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-gray-700 disabled:opacity-50"
+              >
+                {couponApplying ? "…" : "Apply"}
+              </button>
+            </div>
+          )}
+          {couponError && <p className="mt-2 text-xs text-red-600">{couponError}</p>}
+        </div>
+
         {/* Order summary */}
         <div className="mt-4 rounded-xl bg-white p-6 shadow-sm">
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-500">Order Summary</h2>
@@ -191,9 +256,15 @@ export default function CheckoutPage({ params }: { params: { slug: string } }) {
                   <span className="font-medium">₹{(item.price * item.quantity).toLocaleString("en-IN")}</span>
                 </div>
               ))}
+              {couponDiscount > 0 && (
+                <div className="flex justify-between text-sm text-green-600">
+                  <span>Coupon ({appliedCode})</span>
+                  <span>−₹{couponDiscount.toLocaleString("en-IN")}</span>
+                </div>
+              )}
               <div className="mt-3 flex justify-between border-t pt-3 text-sm font-semibold">
                 <span>Total</span>
-                <span>₹{subtotal.toLocaleString("en-IN")}</span>
+                <span>₹{orderTotal.toLocaleString("en-IN")}</span>
               </div>
             </div>
           )}
@@ -208,7 +279,7 @@ export default function CheckoutPage({ params }: { params: { slug: string } }) {
           disabled={loading || cartItems.length === 0}
           className="mt-6 w-full rounded-xl bg-brand-600 py-4 text-sm font-semibold text-white shadow-sm hover:bg-brand-700 disabled:opacity-50"
         >
-          {loading ? "Placing order…" : paymentMode === "COD" ? "Place Order (COD)" : "Proceed to Payment"}
+          {loading ? "Placing order…" : paymentMode === "COD" ? `Place Order — ₹${orderTotal.toLocaleString("en-IN")}` : `Proceed to Payment — ₹${orderTotal.toLocaleString("en-IN")}`}
         </button>
       </div>
     </div>
