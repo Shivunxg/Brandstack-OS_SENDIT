@@ -51,11 +51,10 @@ export async function buildApp(): Promise<FastifyInstance> {
       const { data: { user }, error } = await app.supabase.auth.getUser(token);
       if (error || !user) throw new Error("Invalid token");
 
-      const metaRole = (user.app_metadata?.role as string) ?? "SELLER";
-
-      if (metaRole === "ADMIN" || metaRole === "OPS" || metaRole === "SUPER_ADMIN") {
-        const platformUser = await app.db.platformUser.findUnique({ where: { supabaseId: user.id } });
-        if (!platformUser || !platformUser.isActive) throw new Error("Platform user not found");
+      // Check platform_users first (more reliable than app_metadata JWT claims)
+      const platformUser = await app.db.platformUser.findUnique({ where: { supabaseId: user.id } });
+      if (platformUser) {
+        if (!platformUser.isActive) throw new Error("Account inactive");
         (request as any).user = {
           supabaseId: user.id,
           sellerId:   platformUser.id,
