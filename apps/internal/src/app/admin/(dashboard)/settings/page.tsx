@@ -32,9 +32,9 @@ export default async function AdminSettingsPage() {
 
   const integrations = data?.integrations ?? {};
   const plans: any[] = data?.plans ?? [
-    { name: "GROWTH",    fee: "3.5%",          description: "Commission on delivered GMV — default" },
-    { name: "SCALE",     fee: "1% + ₹24,999/mo", description: "For ₹50L+/yr brands" },
-    { name: "SELF_SERVE",fee: "₹1,999/mo",     description: "Platform only, no managed ads" },
+    { name: "GROWTH",    fee: "3.5% + GST",      description: "Commission on delivered GMV — default" },
+    { name: "SCALE",     fee: "₹24,999/mo + 1%", description: "For ₹50L+/yr brands" },
+    { name: "SELF_SERVE",fee: "₹1,999/mo",       description: "Platform only, no managed ads" },
   ];
   const counts = data?.counts ?? {};
 

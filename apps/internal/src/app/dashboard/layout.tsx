@@ -5,23 +5,111 @@ import { usePathname, useRouter } from "next/navigation";
 import { supabase, signOut } from "@/lib/supabase";
 
 const NAV = [
-  { href: "/dashboard",             label: "Overview",    icon: "◎" },
-  { href: "/dashboard/orders",      label: "Orders",      icon: "📦" },
-  { href: "/dashboard/products",    label: "Products",    icon: "🏷" },
-  { href: "/dashboard/ads",         label: "Ads",         icon: "📣" },
-  { href: "/dashboard/whatsapp",    label: "WhatsApp",    icon: "💬" },
-  { href: "/dashboard/collections",  label: "Collections", icon: "🗂" },
-  { href: "/dashboard/coupons",      label: "Coupons",     icon: "🏷" },
-  { href: "/dashboard/billing",      label: "Billing",     icon: "🧾" },
-  { href: "/dashboard/connections",  label: "Connections", icon: "🔗" },
-  { href: "/dashboard/settings",    label: "Settings",    icon: "⚙" },
+  {
+    href: "/dashboard",
+    label: "Overview",
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4">
+        <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/>
+        <rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>
+      </svg>
+    ),
+  },
+  {
+    href: "/dashboard/orders",
+    label: "Orders",
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4">
+        <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/>
+        <path d="M16 10a4 4 0 0 1-8 0"/>
+      </svg>
+    ),
+  },
+  {
+    href: "/dashboard/products",
+    label: "Products",
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4">
+        <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/>
+        <line x1="7" y1="7" x2="7.01" y2="7"/>
+      </svg>
+    ),
+  },
+  {
+    href: "/dashboard/ads",
+    label: "Ads",
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4">
+        <path d="M3 11l19-9-9 19-2-8-8-2z"/>
+      </svg>
+    ),
+  },
+  {
+    href: "/dashboard/whatsapp",
+    label: "WhatsApp",
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4">
+        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+      </svg>
+    ),
+  },
+  {
+    href: "/dashboard/collections",
+    label: "Collections",
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4">
+        <path d="M19 11H5m14 0a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2m14 0V9a2 2 0 0 0-2-2M5 11V9a2 2 0 0 1 2-2m0 0V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2M7 7h10"/>
+      </svg>
+    ),
+  },
+  {
+    href: "/dashboard/coupons",
+    label: "Coupons",
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4">
+        <path d="M20 12v10H4V12"/><path d="M22 7H2v5h20V7z"/><path d="M12 22V7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/>
+        <path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/>
+      </svg>
+    ),
+  },
+  {
+    href: "/dashboard/billing",
+    label: "Billing",
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4">
+        <rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/>
+      </svg>
+    ),
+  },
+  {
+    href: "/dashboard/connections",
+    label: "Connections",
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4">
+        <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
+        <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
+      </svg>
+    ),
+  },
+  {
+    href: "/dashboard/settings",
+    label: "Settings",
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-4 w-4">
+        <circle cx="12" cy="12" r="3"/>
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+      </svg>
+    ),
+  },
 ];
+
+type SellerInfo = { name: string; storeName?: string; plan?: string; initials?: string };
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router   = useRouter();
-  const [sellerName, setSellerName] = useState("");
-  const [checking, setChecking]     = useState(true);
+  const [seller, setSeller]   = useState<SellerInfo | null>(null);
+  const [checking, setChecking] = useState(true);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
@@ -32,17 +120,22 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       }
     });
 
-    // Keep bs_token in sync when Supabase refreshes the session
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!session) { router.replace("/login"); return; }
       localStorage.setItem("bs_token", session.access_token);
       localStorage.setItem("bs_refresh", session.refresh_token ?? "");
     });
 
-    // Load seller name from localStorage (set at login)
     try {
       const cached = localStorage.getItem("bs_seller");
-      if (cached) setSellerName(JSON.parse(cached).name ?? "");
+      if (cached) {
+        const s = JSON.parse(cached);
+        const name = s.name ?? "";
+        const storeName = s.storeName ?? s.store?.name ?? "";
+        const plan = s.plan ?? "";
+        const initials = name.split(" ").map((w: string) => w[0]).join("").slice(0, 2).toUpperCase() || "BS";
+        setSeller({ name, storeName, plan, initials });
+      }
     } catch {}
 
     return () => subscription.unsubscribe();
@@ -66,14 +159,39 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     );
   }
 
+  const planLabel: Record<string, string> = {
+    GROWTH: "Growth",
+    SCALE: "Scale",
+    SELF_SERVE: "Self-Serve",
+  };
+
   return (
     <div className="flex min-h-screen bg-gray-50">
       {/* Sidebar */}
-      <aside className="w-56 shrink-0 border-r border-gray-100 bg-white flex flex-col">
-        <div className="border-b px-6 py-5">
-          <span className="text-lg font-bold text-brand-700">BrandStack</span>
+      <aside className="w-56 shrink-0 border-r border-gray-200 bg-white flex flex-col">
+        {/* Brand / store header */}
+        <div className="px-4 py-4 border-b border-gray-100">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-brand-500 flex items-center justify-center shrink-0">
+              <span className="text-white text-sm font-bold leading-none">
+                {seller?.initials ?? "BS"}
+              </span>
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-gray-900 truncate leading-tight">
+                {seller?.storeName || "BrandStack"}
+              </p>
+              {seller?.plan && (
+                <p className="text-xs text-brand-600 font-medium mt-0.5">
+                  {planLabel[seller.plan] ?? seller.plan}
+                </p>
+              )}
+            </div>
+          </div>
         </div>
-        <nav className="mt-2 flex-1 px-3">
+
+        {/* Nav */}
+        <nav className="mt-2 flex-1 px-3 space-y-0.5">
           {NAV.map((item) => {
             const active = isActive(item.href);
             return (
@@ -82,30 +200,39 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 href={item.href}
                 className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                   active
-                    ? "bg-brand-50 text-brand-700"
+                    ? "bg-brand-500 text-white"
                     : "text-gray-600 hover:bg-gray-50 hover:text-gray-900"
                 }`}
               >
-                <span className="text-base leading-none">{item.icon}</span>
+                <span className={`shrink-0 ${active ? "text-white" : "text-gray-400"}`}>
+                  {item.icon}
+                </span>
                 {item.label}
               </Link>
             );
           })}
         </nav>
-        <div className="border-t px-4 py-4 space-y-1">
-          {sellerName && (
-            <p className="text-xs font-medium text-gray-700 truncate px-1">{sellerName}</p>
-          )}
-          <button
-            onClick={handleSignOut}
-            className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-gray-500 hover:bg-gray-50 hover:text-gray-700 transition-colors"
-          >
-            <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>
-            </svg>
-            Sign out
-          </button>
-          <p className="text-xs text-gray-400 px-1">BrandStack v0.1</p>
+
+        {/* User footer */}
+        <div className="border-t border-gray-100 px-4 py-4">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-full bg-brand-500 flex items-center justify-center shrink-0">
+              <span className="text-white text-xs font-bold">
+                {seller?.initials ?? "BS"}
+              </span>
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-medium text-gray-800 truncate leading-tight">
+                {seller?.name || "Seller"}
+              </p>
+              <button
+                onClick={handleSignOut}
+                className="text-xs text-gray-400 hover:text-brand-600 transition-colors mt-0.5"
+              >
+                Sign out
+              </button>
+            </div>
+          </div>
         </div>
       </aside>
 
