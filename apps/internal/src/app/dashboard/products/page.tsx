@@ -37,6 +37,10 @@ export default function ProductsPage() {
   const [q, setQ] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
   const [showImport, setShowImport] = useState(false);
+  const [showCsvImport, setShowCsvImport] = useState(false);
+  const [csvFile, setCsvFile] = useState<File | null>(null);
+  const [csvUploading, setCsvUploading] = useState(false);
+  const [csvResult, setCsvResult] = useState<{ created: number; skipped: number; errors: { row: number; message: string }[] } | null>(null);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(q), 300);
@@ -62,6 +66,31 @@ export default function ProductsPage() {
       .finally(() => setLoading(false));
   }, [statusFilter, debouncedQ]);
 
+  async function uploadCsv() {
+    if (!csvFile) return;
+    const token = localStorage.getItem("bs_token");
+    setCsvUploading(true);
+    setCsvResult(null);
+    try {
+      const text = await csvFile.text();
+      const res = await fetch(`${API}/import/products`, {
+        method: "POST",
+        headers: { "Content-Type": "text/csv", Authorization: `Bearer ${token}` },
+        body: text,
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error ?? "Upload failed");
+      setCsvResult(json.data);
+      if (json.data.created > 0) {
+        setStatusFilter("ALL");
+      }
+    } catch (err) {
+      setCsvResult({ created: 0, skipped: 0, errors: [{ row: 0, message: err instanceof Error ? err.message : "Unknown error" }] });
+    } finally {
+      setCsvUploading(false);
+    }
+  }
+
   async function deleteProduct(id: string, title: string) {
     if (!confirm(`Delete "${title}"? This cannot be undone.`)) return;
     const token = localStorage.getItem("bs_token");
@@ -82,6 +111,18 @@ export default function ProductsPage() {
           <p className="text-sm text-gray-400 mt-0.5">{total} total</p>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            onClick={() => { setShowCsvImport(true); setCsvResult(null); setCsvFile(null); }}
+            className="flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 transition-colors"
+          >
+            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <polyline points="14 2 14 8 20 8"/>
+              <line x1="12" y1="11" x2="12" y2="17"/>
+              <polyline points="9 14 12 11 15 14"/>
+            </svg>
+            Import CSV
+          </button>
           <button
             onClick={() => setShowImport(true)}
             className="flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 transition-colors"
@@ -133,6 +174,86 @@ export default function ProductsPage() {
           onClose={() => setShowImport(false)}
           onSaved={() => { setShowImport(false); setStatusFilter("ALL"); }}
         />
+      )}
+
+      {showCsvImport && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-8 shadow-xl">
+            <h3 className="mb-1 text-lg font-bold text-gray-900">Import Products via CSV</h3>
+            <p className="mb-4 text-sm text-gray-500">
+              Upload a CSV file with columns: <span className="font-mono text-xs bg-gray-100 px-1 rounded">title</span>, <span className="font-mono text-xs bg-gray-100 px-1 rounded">price</span> (required) and optionally <span className="font-mono text-xs bg-gray-100 px-1 rounded">description</span>, <span className="font-mono text-xs bg-gray-100 px-1 rounded">comparePrice</span>, <span className="font-mono text-xs bg-gray-100 px-1 rounded">sku</span>, <span className="font-mono text-xs bg-gray-100 px-1 rounded">category</span>, <span className="font-mono text-xs bg-gray-100 px-1 rounded">imageUrl</span>, <span className="font-mono text-xs bg-gray-100 px-1 rounded">status</span>.
+            </p>
+
+            {!csvResult ? (
+              <>
+                <label className="flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-gray-200 bg-gray-50 p-8 cursor-pointer hover:border-brand-400 hover:bg-brand-50 transition-colors">
+                  <svg className="h-8 w-8 text-gray-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                    <polyline points="14 2 14 8 20 8"/>
+                    <line x1="12" y1="11" x2="12" y2="17"/>
+                    <polyline points="9 14 12 11 15 14"/>
+                  </svg>
+                  <span className="text-sm font-medium text-gray-600">
+                    {csvFile ? csvFile.name : "Click to select a .csv file"}
+                  </span>
+                  <input
+                    type="file"
+                    accept=".csv,text/csv"
+                    className="sr-only"
+                    onChange={(e) => setCsvFile(e.target.files?.[0] ?? null)}
+                  />
+                </label>
+                <div className="mt-4 flex gap-3">
+                  <button
+                    onClick={() => setShowCsvImport(false)}
+                    className="flex-1 rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={uploadCsv}
+                    disabled={!csvFile || csvUploading}
+                    className="flex-1 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50"
+                  >
+                    {csvUploading ? "Uploading…" : "Upload & Import"}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className={`rounded-xl p-5 mb-5 ${csvResult.created > 0 ? "bg-green-50 border border-green-200" : "bg-amber-50 border border-amber-200"}`}>
+                  <div className="flex gap-6 text-sm font-medium">
+                    <span className="text-green-700">{csvResult.created} created</span>
+                    <span className="text-gray-500">{csvResult.skipped} skipped</span>
+                  </div>
+                  {csvResult.errors.length > 0 && (
+                    <div className="mt-3 space-y-1 max-h-32 overflow-y-auto">
+                      {csvResult.errors.map((e, i) => (
+                        <p key={i} className="text-xs text-red-600">
+                          {e.row > 0 ? `Row ${e.row}: ` : ""}{e.message}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="flex gap-3">
+                  <button
+                    onClick={() => { setCsvResult(null); setCsvFile(null); }}
+                    className="flex-1 rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50"
+                  >
+                    Import Another
+                  </button>
+                  <button
+                    onClick={() => { setShowCsvImport(false); setCsvResult(null); }}
+                    className="flex-1 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700"
+                  >
+                    Done
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
       )}
 
       {loading ? (

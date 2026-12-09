@@ -389,6 +389,55 @@ export const adsRoutes: FastifyPluginAsync = async (fastify) => {
 
     return reply.send({ ok: true, data: { synced: campaigns.length } });
   });
+
+  // PATCH /ads/campaigns/:id — pause or resume a campaign
+  fastify.patch("/campaigns/:id", {
+    preHandler: [fastify.authenticate],
+  }, async (request, reply) => {
+    const { sellerId } = request.user as { sellerId: string };
+    const { id } = request.params as { id: string };
+    const { action } = request.body as { action: "pause" | "resume" };
+
+    if (!["pause", "resume"].includes(action)) {
+      return reply.code(400).send({ ok: false, error: "action must be pause or resume" });
+    }
+
+    const store = await fastify.db.store.findUnique({ where: { sellerId } });
+    if (!store) throw fastify.httpErrors.notFound("Store not found");
+
+    const campaign = await fastify.db.adCampaign.findFirst({
+      where: { id, storeId: store.id },
+    });
+    if (!campaign) throw fastify.httpErrors.notFound("Campaign not found");
+
+    if (campaign.status === "PENDING_PAYMENT") {
+      return reply.code(400).send({ ok: false, error: "Cannot pause a campaign awaiting payment" });
+    }
+
+    const targetStatus = action === "pause" ? "PAUSED" : "ACTIVE";
+    const metaStatus   = action === "pause" ? "PAUSED" : "ACTIVE";
+
+    // Mirror on Meta if the campaign is live
+    if (campaign.externalId && META_TOKEN) {
+      try {
+        await axios.post(
+          `${META_GRAPH}/${campaign.externalId}`,
+          { status: metaStatus },
+          { params: { access_token: META_TOKEN } }
+        );
+      } catch (err: unknown) {
+        const e = err as { response?: { data?: unknown } };
+        fastify.log.error({ err: e.response?.data, campaignId: id }, "Meta campaign status update failed");
+      }
+    }
+
+    const updated = await fastify.db.adCampaign.update({
+      where: { id },
+      data: { status: targetStatus },
+    });
+
+    return reply.send({ ok: true, data: updated });
+  });
 };
 
 type MetaLinkBody  = { adAccountId: string; pageId: string; pixelId: string; catalogId?: string };

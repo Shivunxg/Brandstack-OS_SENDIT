@@ -2,6 +2,95 @@ import { FastifyPluginAsync } from "fastify";
 
 export const importRoutes: FastifyPluginAsync = async (fastify) => {
 
+  // POST /import/products — bulk upload products from a CSV file
+  // Expected columns (header row required):
+  //   title, description, price, comparePrice, sku, category, imageUrl, status
+  // Returns { created, skipped, errors[] }
+  fastify.post("/products", {
+    preHandler: [fastify.authenticate],
+  }, async (request, reply) => {
+    const { sellerId } = request.user as { sellerId: string };
+
+    const store = await fastify.db.store.findUnique({ where: { sellerId }, select: { id: true } });
+    if (!store) throw fastify.httpErrors.notFound("Store not found");
+
+    // Accept raw CSV body (Content-Type: text/csv) or multipart (file field "csv")
+    let csvText: string;
+    const ct = request.headers["content-type"] ?? "";
+    if (ct.includes("text/csv") || ct.includes("text/plain")) {
+      csvText = request.body as string;
+    } else if (ct.includes("multipart/form-data")) {
+      const data = await (request as any).file();
+      if (!data) return reply.code(400).send({ ok: false, error: "No file uploaded" });
+      const chunks: Buffer[] = [];
+      for await (const chunk of data.file as AsyncIterable<Buffer>) chunks.push(chunk);
+      csvText = Buffer.concat(chunks).toString("utf-8");
+    } else {
+      return reply.code(400).send({ ok: false, error: "Send CSV as text/csv body or multipart file field 'csv'" });
+    }
+
+    const lines = csvText.trim().split(/\r?\n/);
+    if (lines.length < 2) return reply.code(400).send({ ok: false, error: "CSV must have a header row and at least one data row" });
+
+    const header = (lines[0] ?? "").split(",").map((h) => h.trim().toLowerCase().replace(/[^a-z]+/g, ""));
+    const idx = (col: string) => header.indexOf(col);
+
+    if (idx("title") === -1 || idx("price") === -1) {
+      return reply.code(400).send({ ok: false, error: "CSV must have 'title' and 'price' columns" });
+    }
+
+    let created = 0, skipped = 0;
+    const errors: { row: number; message: string }[] = [];
+
+    for (let i = 1; i < lines.length; i++) {
+      const raw = (lines[i] ?? "").trim();
+      if (!raw) continue;
+
+      // Naive CSV parse — handles quoted fields with commas
+      const cells = parseCSVRow(raw);
+
+      const title = cells[idx("title")]?.trim() ?? "";
+      const rawPrice = Number(cells[idx("price")]?.replace(/[^0-9.]/g, "") ?? "0");
+
+      if (!title || isNaN(rawPrice) || rawPrice <= 0) {
+        errors.push({ row: i + 1, message: `Missing title or invalid price: "${raw.slice(0, 60)}"` });
+        skipped++;
+        continue;
+      }
+
+      const handle = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 80);
+      const status = (cells[idx("status")]?.trim().toUpperCase() ?? "DRAFT") as "DRAFT" | "ACTIVE";
+      const imageUrl = cells[idx("imageurl")]?.trim();
+      const compareAtRaw = idx("compareprice") >= 0 ? (Number(cells[idx("compareprice")]?.replace(/[^0-9.]/g, "")) || null) : null;
+
+      try {
+        const existing = await fastify.db.product.findFirst({ where: { storeId: store.id, handle } });
+        if (existing) { skipped++; continue; }
+
+        await fastify.db.product.create({
+          data: {
+            storeId:     store.id,
+            title,
+            handle,
+            description: cells[idx("description")]?.trim() || null,
+            price:       rawPrice,
+            compareAt:   compareAtRaw,
+            category:    cells[idx("category")]?.trim() || null,
+            images:      imageUrl ? [{ url: imageUrl, alt: title, position: 0 }] : [],
+            status:      (["ACTIVE", "DRAFT", "ARCHIVED"] as string[]).includes(status) ? status : "DRAFT",
+            sourceType:  "csv",
+          },
+        });
+        created++;
+      } catch (err) {
+        errors.push({ row: i + 1, message: err instanceof Error ? err.message : "Unknown error" });
+        skipped++;
+      }
+    }
+
+    return reply.send({ ok: true, data: { created, skipped, errors } });
+  });
+
   // GET /import/instagram?url=https://www.instagram.com/p/shortcode/
   // Server-side scrape of OG meta tags from a public Instagram post.
   // Returns { title, description, imageUrl } pre-filled from the post caption and image.
@@ -62,6 +151,24 @@ export const importRoutes: FastifyPluginAsync = async (fastify) => {
     });
   });
 };
+
+function parseCSVRow(line: string): string[] {
+  const cells: string[] = [];
+  let cur = "", inQuote = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuote && line[i + 1] === '"') { cur += '"'; i++; }
+      else inQuote = !inQuote;
+    } else if (ch === "," && !inQuote) {
+      cells.push(cur); cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  cells.push(cur);
+  return cells;
+}
 
 function decodeHtmlEntities(str: string): string {
   return str

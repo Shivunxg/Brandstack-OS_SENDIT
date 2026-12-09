@@ -8,6 +8,8 @@ type StoreStatus = {
   capiAccessToken: string | null;
   capiConnected: boolean;
   whatsappConnected: boolean;
+  swiftshipConnected: boolean;
+  swiftshipStoreCode: string | null;
   whatsappConfig?: {
     phoneNumberId: string | null;
     isActive: boolean;
@@ -33,6 +35,13 @@ export default function ConnectionsPage() {
   const [waSaving, setWaSaving] = useState(false);
   const [waMsg, setWaMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
+  // SwiftShip form state
+  const [ssApiKey, setSsApiKey] = useState("");
+  const [ssStoreCode, setSsStoreCode] = useState("");
+  const [ssWebhookSecret, setSsWebhookSecret] = useState("");
+  const [ssSaving, setSsSaving] = useState(false);
+  const [ssMsg, setSsMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
   useEffect(() => {
     const token = localStorage.getItem("bs_token");
     if (!token) return;
@@ -42,6 +51,7 @@ export default function ConnectionsPage() {
         setStore(data);
         if (data?.metaPixelId) setPixelId(data.metaPixelId);
         if (data?.whatsappConfig?.phoneNumberId) setWaPhone(data.whatsappConfig.phoneNumberId);
+        if (data?.swiftshipStoreCode) setSsStoreCode(data.swiftshipStoreCode);
       })
       .finally(() => setLoading(false));
   }, []);
@@ -108,6 +118,30 @@ export default function ConnectionsPage() {
       setWaMsg({ ok: false, text: (err as Error).message });
     } finally {
       setWaSaving(false);
+    }
+  }
+
+  async function saveSwiftShip(e: React.FormEvent) {
+    e.preventDefault();
+    setSsSaving(true);
+    setSsMsg(null);
+    const token = localStorage.getItem("bs_token");
+    try {
+      const res = await fetch(`${API}/stores/me/swiftship`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ apiKey: ssApiKey, storeCode: ssStoreCode, webhookSecret: ssWebhookSecret || undefined }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message ?? "Failed to save");
+      setSsMsg({ ok: true, text: "SwiftShip connected. Delivery webhooks are now active." });
+      setStore((s) => s ? { ...s, swiftshipConnected: true, swiftshipStoreCode: ssStoreCode } : s);
+      setSsApiKey("");
+      setSsWebhookSecret("");
+    } catch (err) {
+      setSsMsg({ ok: false, text: (err as Error).message });
+    } finally {
+      setSsSaving(false);
     }
   }
 
@@ -282,6 +316,90 @@ export default function ConnectionsPage() {
               </div>
             ))}
           </div>
+        </div>
+      </section>
+      {/* SwiftShip Card */}
+      <section className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm">
+        <div className="flex items-start justify-between mb-4">
+          <div>
+            <h2 className="text-base font-semibold text-gray-900">SwiftShip</h2>
+            <p className="text-xs text-gray-400 mt-0.5">
+              Connect your SwiftShip account so BrandStack receives delivery events — fires CAPI Purchase, WhatsApp updates, and calculates platform fees automatically.
+            </p>
+          </div>
+          <StatusBadge connected={store?.swiftshipConnected ?? false} />
+        </div>
+
+        <div className="mb-4 rounded-lg bg-violet-50 border border-violet-200 px-4 py-3 text-xs text-violet-800">
+          <strong>Setup:</strong> In SwiftShip → Integrations → Webhooks, add <span className="font-mono bg-violet-100 px-1 rounded">{`${API}/webhooks/swiftship`}</span> and copy your Store Code and API key here.
+        </div>
+
+        <form onSubmit={saveSwiftShip} className="space-y-4">
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">SwiftShip Store Code</label>
+              <input
+                required
+                value={ssStoreCode}
+                onChange={(e) => setSsStoreCode(e.target.value)}
+                placeholder="SS-BRAND-001"
+                className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-brand-300"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">SwiftShip API Key</label>
+              <input
+                required
+                type="password"
+                value={ssApiKey}
+                onChange={(e) => setSsApiKey(e.target.value)}
+                placeholder={store?.swiftshipConnected ? "•••••• (leave blank to keep)" : "ss_live_xxxx…"}
+                className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-brand-300"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Webhook Secret <span className="text-gray-400 font-normal">(optional — for signature verification)</span></label>
+            <input
+              type="password"
+              value={ssWebhookSecret}
+              onChange={(e) => setSsWebhookSecret(e.target.value)}
+              placeholder={store?.swiftshipConnected ? "•••••• (leave blank to keep)" : "your_webhook_secret"}
+              className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-brand-300"
+            />
+          </div>
+
+          {ssMsg && (
+            <p className={`text-xs font-medium ${ssMsg.ok ? "text-green-600" : "text-red-500"}`}>
+              {ssMsg.text}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={ssSaving}
+            className="rounded-lg bg-brand-600 px-5 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60 transition-colors"
+          >
+            {ssSaving ? "Saving…" : "Save SwiftShip"}
+          </button>
+        </form>
+
+        <div className="mt-5 pt-4 border-t border-gray-50">
+          <p className="text-xs font-medium text-gray-500 mb-2">What gets triggered automatically</p>
+          <ul className="space-y-1 text-xs text-gray-500">
+            {[
+              ["order.created", "New order in SwiftShip → mirrored to BrandStack (source: swiftship)"],
+              ["shipment.created", "AWB booked → WhatsApp shipping update sent to customer"],
+              ["shipment.delivered", "Delivered → CAPI Purchase event fired, platform fee created"],
+              ["shipment.ndr", "Delivery failed → WhatsApp NDR rescue sent"],
+              ["shipment.rto", "Return initiated → order marked RTO_INITIATED"],
+            ].map(([event, desc]) => (
+              <li key={event} className="flex items-start gap-2">
+                <span className="w-1.5 h-1.5 rounded-full bg-violet-500 shrink-0 mt-1" />
+                <span><span className="font-mono text-violet-700">{event}</span> — {desc}</span>
+              </li>
+            ))}
+          </ul>
         </div>
       </section>
     </div>

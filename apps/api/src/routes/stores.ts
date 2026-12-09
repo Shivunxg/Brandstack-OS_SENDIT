@@ -75,9 +75,12 @@ export const storeRoutes: FastifyPluginAsync = async (fastify) => {
       ok: true,
       data: {
         ...store,
-        capiAccessToken: store.capiAccessToken ? "***configured***" : null,
-        capiConnected: !!(store.metaPixelId && store.capiAccessToken),
-        whatsappConnected: !!(store.whatsappConfig?.isActive),
+        capiAccessToken:    store.capiAccessToken    ? "***configured***" : null,
+        swiftshipApiKey:    store.swiftshipApiKey    ? "***configured***" : null,
+        swiftshipWebhookSecret: store.swiftshipWebhookSecret ? "***configured***" : null,
+        capiConnected:      !!(store.metaPixelId && store.capiAccessToken),
+        whatsappConnected:  !!(store.whatsappConfig?.isActive),
+        swiftshipConnected: !!(store.swiftshipApiKey && store.swiftshipStoreCode),
       },
     };
   });
@@ -149,6 +152,29 @@ export const storeRoutes: FastifyPluginAsync = async (fastify) => {
     });
 
     return reply.send({ ok: true, data: { isActive: config.isActive, phoneNumberId: config.phoneNumberId } });
+  });
+
+  // POST /stores/me/swiftship — save SwiftShip API key + store code
+  fastify.post("/me/swiftship", { preHandler: [fastify.authenticate] }, async (request, reply) => {
+    const { sellerId } = request.user as { sellerId: string };
+    const schema = z.object({
+      apiKey:        z.string().min(10),
+      storeCode:     z.string().min(2),
+      webhookSecret: z.string().min(6).optional(),
+    });
+    const parsed = schema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ ok: false, error: parsed.error.flatten() });
+
+    const store = await fastify.db.store.update({
+      where: { sellerId },
+      data: {
+        swiftshipApiKey:        parsed.data.apiKey,
+        swiftshipStoreCode:     parsed.data.storeCode,
+        ...(parsed.data.webhookSecret && { swiftshipWebhookSecret: parsed.data.webhookSecret }),
+      },
+    });
+
+    return reply.send({ ok: true, data: { storeCode: store.swiftshipStoreCode, connected: true } });
   });
 
   fastify.patch("/me", { preHandler: [fastify.authenticate] }, async (request, reply) => {

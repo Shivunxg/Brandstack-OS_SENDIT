@@ -57,6 +57,18 @@ export default function AdsPage() {
       .finally(() => setLoading(false));
   }, []);
 
+  async function toggleCampaign(campaign: Campaign) {
+    const action = campaign.status === "ACTIVE" ? "pause" : "resume";
+    const token = localStorage.getItem("bs_token");
+    const res = await fetch(`${API}/ads/campaigns/${campaign.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action }),
+    });
+    const json = await res.json();
+    if (res.ok) setCampaigns((prev) => prev.map((c) => c.id === campaign.id ? { ...c, status: json.data.status } : c));
+  }
+
   async function createCampaign() {
     const token = localStorage.getItem("bs_token");
     setCreating(true);
@@ -180,6 +192,7 @@ export default function AdsPage() {
                 <th className="px-6 py-3 text-right">D-ROAS</th>
                 <th className="px-6 py-3 text-right">CPA</th>
                 <th className="px-6 py-3 text-left">Status</th>
+                <th className="px-6 py-3"></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-50">
@@ -199,6 +212,16 @@ export default function AdsPage() {
                   </td>
                   <td className="px-6 py-3">
                     <StatusBadge status={c.status} />
+                  </td>
+                  <td className="px-6 py-3">
+                    {(c.status === "ACTIVE" || c.status === "PAUSED") && (
+                      <button
+                        onClick={() => toggleCampaign(c)}
+                        className={`text-xs font-medium px-2 py-1 rounded-lg border ${c.status === "ACTIVE" ? "border-amber-200 text-amber-600 hover:bg-amber-50" : "border-green-200 text-green-600 hover:bg-green-50"}`}
+                      >
+                        {c.status === "ACTIVE" ? "Pause" : "Resume"}
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

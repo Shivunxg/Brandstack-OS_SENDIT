@@ -2,6 +2,7 @@ import { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
 import { requireRole } from "../plugins/requireRole.js";
+import { Plan } from "@brandstack/db";
 
 export const adminRoutes: FastifyPluginAsync = async (fastify) => {
 
@@ -96,8 +97,8 @@ export const adminRoutes: FastifyPluginAsync = async (fastify) => {
           }),
           storeId ? fastify.db.whatsappConfig.findUnique({ where: { storeId } }) : null,
           storeId ? fastify.db.whatsappMessage.count({ where: { storeId } }) : 0,
-          fastify.db.platformFee.aggregate({
-            where: storeId ? { order: { storeId } } : undefined,
+          fastify.db.adSpendInvoice.aggregate({
+            where: storeId ? { storeId } : undefined,
             _sum: { totalCharged: true },
           }),
         ]);
@@ -117,7 +118,7 @@ export const adminRoutes: FastifyPluginAsync = async (fastify) => {
             deliveryRate: orderCount._count > 0
               ? Math.round((deliveredCount / orderCount._count) * 100)
               : 0,
-            platformFees: fees._sum.totalCharged ?? 0,
+            adSpendFees: fees._sum.totalCharged ?? 0,
             waMessages: waCount,
             adCampaigns: adCampaigns.length,
             totalAdSpend: adCampaigns.reduce((s, c) => s + Number(c.spend), 0),
@@ -138,6 +139,22 @@ export const adminRoutes: FastifyPluginAsync = async (fastify) => {
       const seller = await fastify.db.seller.update({
         where: { id: sellerId },
         data: { kycStatus: body.data.kycStatus },
+      });
+      return { ok: true, data: seller };
+    }
+  );
+
+  fastify.patch(
+    "/sellers/:sellerId/plan",
+    { preHandler: [fastify.authenticate, requireRole("ADMIN")] },
+    async (request, reply) => {
+      const { sellerId } = request.params as { sellerId: string };
+      const body = z.object({ plan: z.enum(["GROWTH", "SCALE", "SELF_SERVE"]) }).safeParse(request.body);
+      if (!body.success) return reply.code(400).send({ ok: false, error: body.error.flatten() });
+
+      const seller = await fastify.db.seller.update({
+        where: { id: sellerId },
+        data: { plan: body.data.plan as Plan },
       });
       return { ok: true, data: seller };
     }

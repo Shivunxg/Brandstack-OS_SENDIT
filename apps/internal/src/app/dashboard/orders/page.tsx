@@ -53,6 +53,7 @@ export default function OrdersPage() {
   const [loading, setLoading]         = useState(true);
   const [shipping, setShipping]       = useState<{ orderId: string; courier: string } | null>(null);
   const [showNewOrder, setShowNewOrder] = useState(false);
+  const [updating, setUpdating]        = useState<Set<string>>(new Set());
   const LIMIT = 25;
 
   // Debounce search
@@ -84,6 +85,21 @@ export default function OrdersPage() {
         o.shippingPhone.includes(debouncedQ)
       )
     : orders;
+
+  async function updateStatus(orderId: string, status: "SHIPPED" | "DELIVERED" | "CANCELLED") {
+    const token = localStorage.getItem("bs_token");
+    setUpdating((prev) => new Set(prev).add(orderId));
+    try {
+      const res = await fetch(`${API}/orders/${orderId}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ status }),
+      });
+      if (res.ok) load();
+    } finally {
+      setUpdating((prev) => { const s = new Set(prev); s.delete(orderId); return s; });
+    }
+  }
 
   async function createShipment() {
     if (!shipping) return;
@@ -253,23 +269,12 @@ export default function OrdersPage() {
 
                     {/* Action */}
                     <td className="px-5 py-3 text-right">
-                      {o.status === "CONFIRMED" && !o.shipment?.awb ? (
-                        <button
-                          onClick={() => setShipping({ orderId: o.id, courier: "delhivery" })}
-                          className="text-xs font-semibold text-brand-600 hover:text-brand-800 whitespace-nowrap"
-                        >
-                          Ship →
-                        </button>
-                      ) : o.shipment?.awb ? (
-                        <a
-                          href={`https://brandstack.in/track/${o.shipment.awb}`}
-                          target="_blank"
-                          rel="noopener"
-                          className="text-xs text-gray-400 hover:text-gray-600"
-                        >
-                          Track
-                        </a>
-                      ) : null}
+                      <OrderActions
+                        order={o}
+                        busy={updating.has(o.id)}
+                        onShipSwiftShip={() => setShipping({ orderId: o.id, courier: "delhivery" })}
+                        onUpdateStatus={updateStatus}
+                      />
                     </td>
                   </tr>
                 ))}
@@ -335,6 +340,62 @@ export default function OrdersPage() {
   );
 }
 
+function OrderActions({
+  order, busy, onShipSwiftShip, onUpdateStatus,
+}: {
+  order: Order;
+  busy: boolean;
+  onShipSwiftShip: () => void;
+  onUpdateStatus: (id: string, status: "SHIPPED" | "DELIVERED" | "CANCELLED") => void;
+}) {
+  const hasAwb = !!order.shipment?.awb;
+
+  if (order.status === "DELIVERED" || order.status === "CANCELLED" || order.status.startsWith("RTO")) {
+    return hasAwb ? (
+      <a href={`https://brandstack.in/track/${order.shipment!.awb}`} target="_blank" rel="noopener"
+        className="text-xs text-gray-400 hover:text-gray-600">Track</a>
+    ) : null;
+  }
+
+  if (order.status === "CONFIRMED" || order.status === "PROCESSING") {
+    return (
+      <div className="flex flex-col items-end gap-1">
+        {/* SwiftShip path */}
+        <button onClick={onShipSwiftShip} disabled={busy}
+          className="text-xs font-semibold text-brand-600 hover:text-brand-800 disabled:opacity-40 whitespace-nowrap">
+          Ship via SwiftShip →
+        </button>
+        {/* Manual path */}
+        <button onClick={() => onUpdateStatus(order.id, "SHIPPED")} disabled={busy}
+          className="text-xs text-gray-400 hover:text-gray-600 disabled:opacity-40 whitespace-nowrap">
+          {busy ? "…" : "Mark Shipped"}
+        </button>
+        <button onClick={() => onUpdateStatus(order.id, "DELIVERED")} disabled={busy}
+          className="text-xs text-emerald-600 hover:text-emerald-800 disabled:opacity-40 whitespace-nowrap">
+          {busy ? "…" : "Mark Delivered ✓"}
+        </button>
+      </div>
+    );
+  }
+
+  if (order.status === "SHIPPED") {
+    return (
+      <div className="flex flex-col items-end gap-1">
+        {hasAwb && (
+          <a href={`https://brandstack.in/track/${order.shipment!.awb}`} target="_blank" rel="noopener"
+            className="text-xs text-gray-400 hover:text-gray-600">Track</a>
+        )}
+        <button onClick={() => onUpdateStatus(order.id, "DELIVERED")} disabled={busy}
+          className="text-xs font-semibold text-emerald-600 hover:text-emerald-800 disabled:opacity-40 whitespace-nowrap">
+          {busy ? "…" : "Mark Delivered ✓"}
+        </button>
+      </div>
+    );
+  }
+
+  return null;
+}
+
 function OrderStatusBadge({ status }: { status: string }) {
   const s: Record<string, string> = {
     PENDING: "bg-yellow-50 text-yellow-700", CONFIRMED: "bg-blue-50 text-blue-700",
@@ -357,9 +418,10 @@ function RtoRiskBadge({ risk }: { risk: string }) {
 function SourceBadge({ source }: { source?: string }) {
   if (!source || source === "storefront") return null;
   const map: Record<string, { label: string; cls: string }> = {
-    instagram_dm: { label: "Instagram", cls: "bg-pink-50 text-pink-600" },
-    whatsapp:     { label: "WhatsApp",  cls: "bg-green-50 text-green-700" },
-    manual:       { label: "Manual",    cls: "bg-gray-100 text-gray-500" },
+    instagram_dm: { label: "Instagram",  cls: "bg-pink-50 text-pink-600" },
+    whatsapp:     { label: "WhatsApp",   cls: "bg-green-50 text-green-700" },
+    manual:       { label: "Manual",     cls: "bg-gray-100 text-gray-500" },
+    swiftship:    { label: "SwiftShip",  cls: "bg-violet-50 text-violet-700" },
   };
   const cfg = map[source] ?? { label: source, cls: "bg-gray-100 text-gray-500" };
   return (

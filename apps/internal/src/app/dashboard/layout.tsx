@@ -10,8 +10,10 @@ const NAV = [
   { href: "/dashboard/products",    label: "Products",    icon: "🏷" },
   { href: "/dashboard/ads",         label: "Ads",         icon: "📣" },
   { href: "/dashboard/whatsapp",    label: "WhatsApp",    icon: "💬" },
+  { href: "/dashboard/collections",  label: "Collections", icon: "🗂" },
+  { href: "/dashboard/coupons",      label: "Coupons",     icon: "🏷" },
   { href: "/dashboard/billing",      label: "Billing",     icon: "🧾" },
-  { href: "/dashboard/connections", label: "Connections", icon: "🔗" },
+  { href: "/dashboard/connections",  label: "Connections", icon: "🔗" },
   { href: "/dashboard/settings",    label: "Settings",    icon: "⚙" },
 ];
 

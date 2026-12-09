@@ -56,14 +56,26 @@ export default function DashboardPage() {
   const router = useRouter();
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
+  const [adStats, setAdStats] = useState<{ totalSpend: number; totalDeliveredRev: number } | null>(null);
 
   useEffect(() => {
     const token = localStorage.getItem("bs_token");
     if (!token) { router.push("/login"); return; }
-    fetch(`${API}/orders?limit=200`, { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => { if (r.status === 401) router.push("/login"); return r.json(); })
-      .then((d) => setOrders(d.data?.orders ?? []))
-      .finally(() => setLoading(false));
+    Promise.all([
+      fetch(`${API}/orders?limit=200`, { headers: { Authorization: `Bearer ${token}` } })
+        .then((r) => { if (r.status === 401) router.push("/login"); return r.json(); })
+        .then((d) => setOrders(d.data?.orders ?? [])),
+      fetch(`${API}/ads/campaigns`, { headers: { Authorization: `Bearer ${token}` } })
+        .then((r) => r.json())
+        .then((d) => {
+          const campaigns: { spend: number; deliveredRevenue: number }[] = d.data ?? [];
+          setAdStats({
+            totalSpend:        campaigns.reduce((s, c) => s + Number(c.spend), 0),
+            totalDeliveredRev: campaigns.reduce((s, c) => s + Number(c.deliveredRevenue), 0),
+          });
+        })
+        .catch(() => {}),
+    ]).finally(() => setLoading(false));
   }, [router]);
 
   // — Computed stats —
@@ -81,6 +93,11 @@ export default function DashboardPage() {
   const feeBase  = deliveredGmv * 0.035;
   const feeTax   = feeBase * 0.18;
   const feeTotal = feeBase + feeTax;
+
+  // ROAS: delivered revenue / ad spend (from campaigns fetch)
+  const roas = adStats && adStats.totalSpend > 0
+    ? adStats.totalDeliveredRev / adStats.totalSpend
+    : null;
 
   const { line, area } = buildSparkline(orders);
 
@@ -110,10 +127,12 @@ export default function DashboardPage() {
       </div>
 
       {/* KPI tiles */}
-      <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <KpiTile label="Total GMV"          value={fmtCompact(totalGmv)}    sub={`${orders.length} orders total`}                           accent="text-blue-600" />
         <KpiTile label="Delivered GMV"      value={fmtCompact(deliveredGmv)} sub={`${delivered.length} orders delivered`}                   accent="text-emerald-600" />
         <KpiTile label="RTO Rate"           value={`${rtoRate.toFixed(1)}%`} sub={`${rto.length} of ${shipped.length} shipped`}             accent={rtoRate > 25 ? "text-rose-600" : rtoRate > 15 ? "text-amber-600" : "text-emerald-600"} />
+        <KpiTile label="D-ROAS"             value={roas != null ? roas.toFixed(2) + "x" : "—"}
+                                            sub={adStats ? `₹${fmtCompact(adStats.totalSpend)} spent` : "connect ads"}                     accent={roas != null && roas >= 2 ? "text-emerald-600" : roas != null ? "text-amber-600" : "text-gray-400"} />
         <KpiTile label="Avg Order Value"    value={fmtCompact(aov)}         sub="AOV across all orders"                                     accent="text-violet-600" />
         <KpiTile label="COD Share"          value={`${orders.length > 0 ? Math.round(codCount / orders.length * 100) : 0}%`}
                                             sub={`${codCount} COD · ${prepaidCount} Prepaid`}                                               accent="text-amber-600" />
