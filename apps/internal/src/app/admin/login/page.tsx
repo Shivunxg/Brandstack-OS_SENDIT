@@ -15,7 +15,7 @@ export default function AdminLoginPage() {
     setError("");
     try {
       const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000"}/admin/auth/login`,
+        `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000"}/auth/email/login`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -24,6 +24,8 @@ export default function AdminLoginPage() {
       );
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error ?? "Login failed");
+      if (!["ADMIN", "SUPER_ADMIN"].includes(data.data.user?.role))
+        throw new Error("Not authorized for admin portal");
 
       document.cookie = `admin_token=${data.data.token}; path=/; max-age=${60 * 60 * 24 * 30}; SameSite=Lax`;
       router.push("/admin/overview");
