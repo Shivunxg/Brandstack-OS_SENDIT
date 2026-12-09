@@ -156,22 +156,25 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     const { user, session } = data;
-    const role = user.app_metadata?.role as string;
 
-    // Handle platform users (admin, ops)
-    if (role === "ADMIN" || role === "OPS" || role === "SUPER_ADMIN") {
-      const platformUser = await fastify.db.platformUser.findUnique({ where: { supabaseId: user.id } });
+    // Check platform_users table first — more reliable than JWT app_metadata claims
+    const platformUser = await fastify.db.platformUser.findUnique({ where: { email } });
+    if (platformUser) {
+      // Keep supabaseId in sync if it changed (e.g. user was recreated)
+      if (platformUser.supabaseId !== user.id) {
+        await fastify.db.platformUser.update({ where: { email }, data: { supabaseId: user.id } });
+      }
       return reply.send({
         ok: true,
         data: {
           token: session!.access_token,
           refreshToken: session!.refresh_token,
-          user: platformUser ? {
+          user: {
             id: platformUser.id,
             email: platformUser.email,
             name: platformUser.name,
             role: platformUser.role,
-          } : null,
+          },
           userType: "platform",
         },
       });
