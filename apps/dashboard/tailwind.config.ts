@@ -1,5 +1,5 @@
 import type { Config } from "tailwindcss";
-import baseConfig from "@brandstack/config/tailwind.config.base";
+import { baseConfig } from "@brandstack/config/tailwind.config.base";
 
 export default {
   ...baseConfig,

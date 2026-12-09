@@ -1,5 +1,5 @@
 // Server-side helpers for fetching store data from the API
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000";
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 
 export async function getStore(slug: string) {
   const res = await fetch(`${API_URL}/stores/${slug}`, {

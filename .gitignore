@@ -35,3 +35,9 @@ pnpm-debug.log*
 
 # Testing
 coverage/
+
+# Claude Code session memory
+.claude/
+
+# TypeScript build info
+*.tsbuildinfo

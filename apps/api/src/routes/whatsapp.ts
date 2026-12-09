@@ -202,12 +202,12 @@ export const whatsappRoutes: FastifyPluginAsync = async (fastify) => {
 // ── BSP dispatch helpers ──────────────────────────────────
 
 async function dispatchViaGupshup(
-  config: { phoneNumberId: string | null; accessToken: string | null },
+  config: { phoneNumberId: string | null; accessToken: string | null } | null,
   to: string,
   templateName: string,
   vars: Record<string, string>
 ): Promise<{ messageId: string | null; error: string | null }> {
-  if (!config.phoneNumberId || !config.accessToken) {
+  if (!config || !config.phoneNumberId || !config.accessToken) {
     return { messageId: null, error: "WhatsApp not configured" };
   }
 
@@ -244,7 +244,7 @@ async function dispatchAndLog(
     type: string;
     templateName: string;
     content: Record<string, string>;
-    config: { phoneNumberId: string | null; accessToken: string | null };
+    config: { phoneNumberId: string | null; accessToken: string | null } | null;
   }
 ) {
   const message = await fastify.db.whatsappMessage.create({

@@ -1,0 +1,64 @@
+"use client";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+
+const nav = [
+  { href: "/ndr",           label: "NDR Queue",     icon: "warning" },
+  { href: "/shipments",     label: "Shipments",     icon: "local_shipping" },
+  { href: "/escalations",   label: "Escalations",   icon: "priority_high" },
+  { href: "/cod-remittance",label: "COD Remittance",icon: "payments" },
+];
+
+export function Sidebar() {
+  const path = usePathname();
+  const router = useRouter();
+
+  function logout() {
+    document.cookie = "ops_token=; path=/; max-age=0";
+    router.push("/login");
+  }
+
+  return (
+    <aside className="hidden md:flex flex-col w-60 h-screen bg-slate-900 text-slate-300 shrink-0 sticky top-0">
+      <div className="flex items-center gap-3 px-5 py-5 border-b border-slate-700">
+        <div className="w-9 h-9 rounded-lg bg-amber-500 text-white flex items-center justify-center font-bold text-sm">
+          BS
+        </div>
+        <div>
+          <div className="text-white font-semibold text-sm">BrandStack</div>
+          <div className="text-xs text-amber-400 font-medium">Ops Portal</div>
+        </div>
+      </div>
+
+      <nav className="flex-1 py-4 px-3 flex flex-col gap-0.5">
+        {nav.map(({ href, label, icon }) => {
+          const active = path.startsWith(href);
+          return (
+            <Link
+              key={href}
+              href={href}
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${
+                active
+                  ? "bg-amber-500/20 text-amber-400 font-semibold"
+                  : "hover:bg-slate-800 hover:text-white"
+              }`}
+            >
+              <span className="material-symbols-outlined text-[20px]">{icon}</span>
+              {label}
+            </Link>
+          );
+        })}
+      </nav>
+
+      <div className="p-3 border-t border-slate-700">
+        <button
+          onClick={logout}
+          className="flex items-center gap-3 w-full px-3 py-2.5 rounded-lg text-sm text-slate-400 hover:bg-slate-800 hover:text-white transition-colors"
+        >
+          <span className="material-symbols-outlined text-[20px]">logout</span>
+          Sign out
+        </button>
+      </div>
+    </aside>
+  );
+}

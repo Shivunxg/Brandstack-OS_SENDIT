@@ -5,6 +5,10 @@
   "exports": {
     "./tsconfig": "./tsconfig.base.json",
     "./tailwind": "./tailwind.config.base.ts",
+    "./tailwind.config.base": "./tailwind.config.base.ts",
     "./eslint": "./eslint.base.js"
+  },
+  "devDependencies": {
+    "tailwindcss": "^3.4.19"
   }
 }

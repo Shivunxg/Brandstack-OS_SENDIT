@@ -22,17 +22,6 @@ export const shippingRoutes: FastifyPluginAsync = async (fastify) => {
 
   // GET /shipping/rates — rate shopping for checkout
   fastify.post("/rates", {
-    schema: {
-      body: z.object({
-        storeSlug:        z.string(),
-        deliveryPincode:  z.string().regex(/^\d{6}$/),
-        weight:           z.number().positive(),
-        length:           z.number().positive().optional(),
-        breadth:          z.number().positive().optional(),
-        height:           z.number().positive().optional(),
-        codAmount:        z.number().nonnegative().optional(),
-      }),
-    },
   }, async (request, reply) => {
     const body = request.body as RateRequest;
 
@@ -76,12 +65,6 @@ export const shippingRoutes: FastifyPluginAsync = async (fastify) => {
   // POST /shipping/create — create shipment after order confirm
   fastify.post("/create", {
     preHandler: [fastify.authenticate],
-    schema: {
-      body: z.object({
-        orderId: z.string(),
-        courier: z.string(),
-      }),
-    },
   }, async (request, reply) => {
     const { orderId, courier } = request.body as { orderId: string; courier: string };
     const { sellerId } = request.user as { sellerId: string };
@@ -154,6 +137,14 @@ export const shippingRoutes: FastifyPluginAsync = async (fastify) => {
       data: { status: "PROCESSING" },
     });
 
+    // Fire WhatsApp shipping update (fire-and-forget)
+    const API_URL = process.env.API_URL ?? "http://localhost:4000";
+    fetch(`${API_URL}/whatsapp/send/shipping-update`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ shipmentId: shipment.id }),
+    }).catch(() => {});
+
     return reply.code(201).send({ ok: true, data: shipment });
   });
 
@@ -206,14 +197,33 @@ export const shippingRoutes: FastifyPluginAsync = async (fastify) => {
       },
     });
 
-    // Sync order status
+    const API_URL = process.env.API_URL ?? "http://localhost:4000";
+
     if (event.status === "DELIVERED") {
       await fastify.db.order.update({
         where: { id: shipment.orderId },
         data: { status: "DELIVERED" },
       });
-      // TODO: trigger platform fee calculation
-      // TODO: send WhatsApp delivery confirmation
+      // Fire CAPI Purchase event for delivery confirmation (better signal quality than order-create)
+      fetch(`${API_URL}/ads/capi/purchase`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId: shipment.orderId }),
+      }).catch(() => {});
+    }
+
+    if (event.status === "UNDELIVERED") {
+      // NDR — fire WhatsApp rescue message
+      const updatedShipment = await fastify.db.shipment.findUnique({
+        where: { awb: event.awb },
+        include: { ndrEvents: true },
+      });
+      const attempt = (updatedShipment?.ndrEvents?.length ?? 0) + 1;
+      fetch(`${API_URL}/whatsapp/send/ndr-rescue`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ shipmentId: shipment.id, attempt }),
+      }).catch(() => {});
     }
 
     if (event.status === "RTO_INITIATED") {

@@ -4,9 +4,8 @@ datasource db {
 }
 
 generator client {
-  provider        = "prisma-client-js"
-  output          = "../src/generated"
-  previewFeatures = ["multiSchema"]
+  provider = "prisma-client-js"
+  output   = "../src/generated"
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -14,23 +13,25 @@ generator client {
 // ─────────────────────────────────────────────────────────────
 
 model Seller {
-  id        String    @id @default(cuid())
-  phone     String    @unique
-  email     String?   @unique
-  name      String
-  gstin     String?   @unique
-  pan       String?
+  id          String     @id @default(cuid())
+  supabaseId  String?    @unique  // auth.users.id from Supabase
+  phone       String?    @unique
+  email       String?    @unique
+  name        String
+  gstin       String?    @unique
+  pan         String?
   bankAccountNumber String?
-  bankIfsc  String?
+  bankIfsc    String?
 
-  kycStatus KycStatus @default(PENDING)
-  plan      Plan      @default(GROWTH)
+  kycStatus   KycStatus  @default(PENDING)
+  plan        Plan       @default(GROWTH)
+  role        SellerRole @default(OWNER)
 
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
 
-  store     Store?
-  sessions  SellerSession[]
+  store       Store?
+  sessions    SellerSession[]
 
   @@map("sellers")
 }
@@ -68,7 +69,9 @@ model Store {
   // Tracking pixels (installed on every storefront page)
   metaPixelId       String?
   metaAdAccountId   String?
-  ga4MeasurementId  String?
+  capiAccessToken      String?  // seller's own Meta CAPI access token
+  metaUserAccessToken  String?  // OAuth user token for Meta Marketing API (ads_read)
+  ga4MeasurementId     String?
 
   // Pickup address (for SwiftShip shipment creation)
   pickupName    String?
@@ -325,6 +328,9 @@ model Order {
 
   cancelReason String?
   notes        String?
+
+  // Order source — how the order was placed
+  source String @default("storefront") // "storefront" | "instagram_dm" | "whatsapp" | "manual"
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -711,4 +717,46 @@ enum WaMessageStatus {
   DELIVERED
   READ
   FAILED
+}
+
+// ─────────────────────────────────────────────────────────────
+// PLATFORM USERS (Admin & Ops — internal Sendit/BrandStack staff)
+// ─────────────────────────────────────────────────────────────
+
+model PlatformUser {
+  id           String   @id @default(cuid())
+  supabaseId   String?  @unique  // auth.users.id from Supabase
+  email        String   @unique
+  passwordHash String?  // nullable — Supabase owns passwords now
+  name         String
+  role         UserRole
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  sessions PlatformSession[]
+
+  @@map("platform_users")
+}
+
+model PlatformSession {
+  id             String       @id @default(cuid())
+  platformUserId String
+  user           PlatformUser @relation(fields: [platformUserId], references: [id], onDelete: Cascade)
+  token          String       @unique
+  expiresAt      DateTime
+  createdAt      DateTime     @default(now())
+
+  @@map("platform_sessions")
+}
+
+enum UserRole {
+  SUPER_ADMIN  // full platform access, billing, impersonation
+  ADMIN        // KYC, seller management, plan changes
+  OPS          // shipping, RTO, courier escalations
+}
+
+enum SellerRole {
+  OWNER  // the business owner — full access to their store
+  STAFF  // invited team member — orders, customers, shipments only
 }

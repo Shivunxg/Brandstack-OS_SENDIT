@@ -4,6 +4,42 @@ import { ProductStatus } from "@brandstack/db";
 
 export const productRoutes: FastifyPluginAsync = async (fastify) => {
 
+  // GET /products/mine — seller dashboard listing (authenticated)
+  fastify.get("/mine", {
+    preHandler: [fastify.authenticate],
+  }, async (request) => {
+    const { sellerId } = request.user as { sellerId: string };
+    const { status, q, page = "1", limit = "50" } = request.query as Record<string, string>;
+
+    const store = await fastify.db.store.findUnique({ where: { sellerId } });
+    if (!store) throw fastify.httpErrors.notFound("Store not found");
+
+    const skip = (Number(page) - 1) * Number(limit);
+    const where = {
+      storeId: store.id,
+      ...(status && { status: status as never }),
+      ...(q && {
+        OR: [
+          { title: { contains: q, mode: "insensitive" as never } },
+          { handle: { contains: q, mode: "insensitive" as never } },
+        ],
+      }),
+    };
+
+    const [products, total] = await fastify.db.$transaction([
+      fastify.db.product.findMany({
+        where,
+        include: { variants: true },
+        orderBy: { createdAt: "desc" },
+        skip,
+        take: Number(limit),
+      }),
+      fastify.db.product.count({ where }),
+    ]);
+
+    return { ok: true, data: { products, total, page: Number(page), limit: Number(limit), storeSlug: store.slug } };
+  });
+
   // GET /products?store=slug — public storefront listing
   fastify.get("/", async (request) => {
     const { store, collection, page = "1", limit = "24" } = request.query as Record<string, string>;
@@ -62,27 +98,6 @@ export const productRoutes: FastifyPluginAsync = async (fastify) => {
   // POST /products — seller creates product (authenticated)
   fastify.post("/", {
     preHandler: [fastify.authenticate],
-    schema: {
-      body: z.object({
-        title: z.string().min(1),
-        description: z.string().optional(),
-        price: z.number().positive(),
-        compareAt: z.number().positive().optional(),
-        images: z.array(z.object({ url: z.string().url(), alt: z.string().optional(), position: z.number() })).default([]),
-        tags: z.array(z.string()).default([]),
-        hsnCode: z.string().optional(),
-        category: z.string().optional(),
-        weight: z.number().positive().optional(),
-        variants: z.array(z.object({
-          title: z.string(),
-          sku: z.string().optional(),
-          price: z.number().positive(),
-          stock: z.number().int().min(0).default(0),
-          option1: z.string().optional(),
-          option2: z.string().optional(),
-        })).default([]),
-      }),
-    },
   }, async (request, reply) => {
     const { sellerId } = request.user as { sellerId: string };
     const body = request.body as z.infer<typeof productBodySchema>;

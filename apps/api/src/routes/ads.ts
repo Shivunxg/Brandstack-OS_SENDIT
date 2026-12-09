@@ -1,6 +1,8 @@
 import { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import axios from "axios";
+import crypto from "crypto";
+import { sendCapiPurchase } from "../lib/capi.js";
 
 // Meta Marketing API + Google Ads proxy.
 // All brand ad accounts live under the Sendit Plus Business Manager
@@ -16,17 +18,145 @@ const META_BM_ID = process.env.META_BUSINESS_MANAGER_ID ?? "";
 
 export const adsRoutes: FastifyPluginAsync = async (fastify) => {
 
+  // GET /ads/meta/oauth/url — returns signed Meta OAuth URL; dashboard redirects there
+  fastify.get("/meta/oauth/url", { preHandler: [fastify.authenticate] }, async (request, reply) => {
+    const { sellerId } = request.user as { sellerId: string };
+    const store = await fastify.db.store.findUnique({ where: { sellerId }, select: { id: true } });
+    if (!store) throw fastify.httpErrors.notFound("Store not found");
+
+    const APP_ID = process.env.META_APP_ID ?? "";
+    const API_URL = process.env.API_URL ?? "http://localhost:4000";
+    const REDIRECT_URI = `${API_URL}/ads/meta/oauth/callback`;
+
+    // Signed state: storeId.timestamp.hmac(first 16 chars) encoded as base64url
+    const payload = `${store.id}.${Date.now()}`;
+    const sig = crypto.createHmac("sha256", process.env.META_APP_SECRET ?? "dev_secret")
+      .update(payload).digest("hex").slice(0, 16);
+    const state = Buffer.from(`${payload}.${sig}`).toString("base64url");
+
+    const url = `https://www.facebook.com/v21.0/dialog/oauth?client_id=${APP_ID}&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&scope=ads_read&response_type=code&state=${state}`;
+    return reply.send({ ok: true, data: { url } });
+  });
+
+  // GET /ads/meta/oauth/callback — Meta redirects here after consent
+  // No JWT auth — seller identified via signed state
+  fastify.get("/meta/oauth/callback", async (request, reply) => {
+    const { code, state, error } = request.query as Record<string, string | undefined>;
+    const DASHBOARD_URL = process.env.DASHBOARD_URL ?? "http://localhost:3002";
+
+    if (error || !code || !state) {
+      return reply.redirect(`${DASHBOARD_URL}/dashboard/connections?meta_error=${error ?? "cancelled"}`);
+    }
+
+    let storeId: string;
+    try {
+      const decoded = Buffer.from(state, "base64url").toString();
+      const lastDot = decoded.lastIndexOf(".");
+      const payload = decoded.slice(0, lastDot);
+      const sig = decoded.slice(lastDot + 1);
+      const parts = payload.split(".");
+      if (parts.length < 2) throw new Error("malformed");
+      const [id, tsStr] = parts as [string, string];
+      if (Date.now() - parseInt(tsStr, 10) > 10 * 60 * 1000) throw new Error("expired");
+      const expected = crypto.createHmac("sha256", process.env.META_APP_SECRET ?? "dev_secret")
+        .update(payload).digest("hex").slice(0, 16);
+      if (sig !== expected) throw new Error("invalid");
+      storeId = id;
+    } catch {
+      return reply.redirect(`${DASHBOARD_URL}/dashboard/connections?meta_error=invalid_state`);
+    }
+
+    const APP_ID = process.env.META_APP_ID ?? "";
+    const APP_SECRET = process.env.META_APP_SECRET ?? "";
+    const API_URL = process.env.API_URL ?? "http://localhost:4000";
+    const REDIRECT_URI = `${API_URL}/ads/meta/oauth/callback`;
+
+    try {
+      const tokenRes = await fetch(
+        `https://graph.facebook.com/v21.0/oauth/access_token?client_id=${APP_ID}&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&client_secret=${APP_SECRET}&code=${code}`
+      );
+      const tokenData = await tokenRes.json() as { access_token?: string };
+      if (!tokenData.access_token) throw new Error("no token");
+      await fastify.db.store.update({
+        where: { id: storeId },
+        data: { metaUserAccessToken: tokenData.access_token },
+      });
+    } catch {
+      return reply.redirect(`${DASHBOARD_URL}/dashboard/connections?meta_error=token_failed`);
+    }
+
+    return reply.redirect(`${DASHBOARD_URL}/dashboard/connections?meta_connected=1`);
+  });
+
+  // GET /ads/meta/accounts — list seller's ad accounts from Marketing API
+  fastify.get("/meta/accounts", { preHandler: [fastify.authenticate] }, async (request) => {
+    const { sellerId } = request.user as { sellerId: string };
+    const store = await fastify.db.store.findUnique({
+      where: { sellerId },
+      select: { metaUserAccessToken: true, metaAdAccountId: true },
+    });
+    if (!store?.metaUserAccessToken) throw fastify.httpErrors.badRequest("Meta not connected");
+
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/me/adaccounts?fields=id,name,account_status,currency&access_token=${store.metaUserAccessToken}`
+    );
+    const data = await res.json() as { data?: unknown[]; error?: { message: string } };
+    if (data.error) throw fastify.httpErrors.badGateway(data.error.message);
+
+    return { ok: true, data: { accounts: data.data ?? [], selectedId: store.metaAdAccountId } };
+  });
+
+  // POST /ads/meta/account — save selected ad account ID
+  fastify.post("/meta/account", { preHandler: [fastify.authenticate] }, async (request, reply) => {
+    const { sellerId } = request.user as { sellerId: string };
+    const schema = z.object({ adAccountId: z.string().min(3) });
+    const parsed = schema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ ok: false, error: parsed.error.flatten() });
+    await fastify.db.store.update({ where: { sellerId }, data: { metaAdAccountId: parsed.data.adAccountId } });
+    return reply.send({ ok: true });
+  });
+
+  // GET /ads/meta/insights — 30-day performance for the connected ad account
+  fastify.get("/meta/insights", { preHandler: [fastify.authenticate] }, async (request) => {
+    const { sellerId } = request.user as { sellerId: string };
+    const store = await fastify.db.store.findUnique({
+      where: { sellerId },
+      select: { metaUserAccessToken: true, metaAdAccountId: true },
+    });
+    if (!store?.metaUserAccessToken || !store?.metaAdAccountId) {
+      throw fastify.httpErrors.badRequest("Meta Ad Account not connected");
+    }
+
+    const accountId = store.metaAdAccountId.startsWith("act_")
+      ? store.metaAdAccountId
+      : `act_${store.metaAdAccountId}`;
+
+    const [iRes, cRes] = await Promise.all([
+      fetch(`https://graph.facebook.com/v21.0/${accountId}/insights?fields=spend,impressions,clicks,actions,action_values&date_preset=last_30d&access_token=${store.metaUserAccessToken}`),
+      fetch(`https://graph.facebook.com/v21.0/${accountId}/campaigns?fields=id,name,status,objective,insights.date_preset(last_30d){spend,impressions,clicks}&effective_status=["ACTIVE","PAUSED"]&limit=10&access_token=${store.metaUserAccessToken}`),
+    ]);
+    const [iData, cData] = await Promise.all([
+      iRes.json() as Promise<{ data?: unknown[]; error?: { message: string } }>,
+      cRes.json() as Promise<{ data?: unknown[]; error?: { message: string } }>,
+    ]);
+    if (iData.error) throw fastify.httpErrors.badGateway(iData.error.message);
+
+    return { ok: true, data: { insights: iData.data?.[0] ?? null, campaigns: cData.data ?? [] } };
+  });
+
+  // DELETE /ads/meta/disconnect — revoke stored OAuth tokens
+  fastify.delete("/meta/disconnect", { preHandler: [fastify.authenticate] }, async (request, reply) => {
+    const { sellerId } = request.user as { sellerId: string };
+    await fastify.db.store.update({
+      where: { sellerId },
+      data: { metaUserAccessToken: null, metaAdAccountId: null },
+    });
+    return reply.send({ ok: true });
+  });
+
   // POST /ads/meta/link — seller links their Meta ad account to BrandStack
   fastify.post("/meta/link", {
     preHandler: [fastify.authenticate],
-    schema: {
-      body: z.object({
-        adAccountId: z.string(),   // act_XXXXXXXXXX
-        pageId:      z.string(),
-        pixelId:     z.string(),
-        catalogId:   z.string().optional(),
-      }),
-    },
   }, async (request, reply) => {
     const { sellerId } = request.user as { sellerId: string };
     const body = request.body as MetaLinkBody;
@@ -57,16 +187,6 @@ export const adsRoutes: FastifyPluginAsync = async (fastify) => {
   // POST /ads/campaigns — create campaign from template
   fastify.post("/campaigns", {
     preHandler: [fastify.authenticate],
-    schema: {
-      body: z.object({
-        platform:    z.enum(["META", "GOOGLE"]),
-        name:        z.string().min(1),
-        template:    z.enum(["advantage_plus", "catalog_retarget", "lookalike"]),
-        objective:   z.enum(["CONVERSIONS", "CATALOG_SALES", "RETARGETING"]).optional(),
-        dailyBudget: z.number().positive(),
-        startDate:   z.string().optional(),
-      }),
-    },
   }, async (request, reply) => {
     const { sellerId } = request.user as { sellerId: string };
     const body = request.body as CampaignCreateBody;
@@ -133,70 +253,47 @@ export const adsRoutes: FastifyPluginAsync = async (fastify) => {
     // Compute delivered ROAS for each campaign
     const enriched = campaigns.map((c) => ({
       ...c,
-      deliveredRoas: c.spend > 0 ? Number(c.deliveredRevenue) / Number(c.spend) : null,
+      deliveredRoas: Number(c.spend) > 0 ? Number(c.deliveredRevenue) / Number(c.spend) : null,
       cpa: c.purchases > 0 ? Number(c.spend) / c.purchases : null,
     }));
 
     return { ok: true, data: enriched };
   });
 
-  // POST /ads/capi/purchase — send delivered order to Meta CAPI
-  // Called internally by the order webhook handler when status = DELIVERED
+  // POST /ads/capi/purchase — send order Purchase event to Meta CAPI
+  // Called by orders.ts (on order creation) and shipping webhook (on delivery)
   fastify.post("/capi/purchase", async (request, reply) => {
     const { orderId } = request.body as { orderId: string };
 
     const order = await fastify.db.order.findUnique({
       where: { id: orderId },
       include: {
-        store: { select: { metaPixelId: true, metaAdAccountId: true } },
+        store: { select: { slug: true, metaPixelId: true, capiAccessToken: true } },
         customer: { select: { phone: true, email: true } },
         items: { include: { product: { select: { category: true } } } },
-        rtoEvents: { orderBy: { scoreAt: "desc" }, take: 1 },
       },
     });
 
     if (!order || !order.store.metaPixelId) return reply.send({ ok: true });
 
-    // Only send high-quality signals (low RTO risk = delivered buyers)
-    const rtoScore = order.rtoEvents[0]?.score ?? 50;
-    const eventQuality = rtoScore <= 40 ? "HIGH" : "NORMAL";
+    const result = await sendCapiPurchase({
+      pixelId:      order.store.metaPixelId,
+      accessToken:  order.store.capiAccessToken,
+      orderId:      order.id,
+      orderNumber:  order.orderNumber,
+      storeSlug:    order.store.slug,
+      total:        Number(order.total),
+      phone:        order.customer.phone,
+      email:        order.customer.email,
+      fbclid:       order.fbclid,
+      rtoRisk:      order.rtoRisk,
+      category:     order.items[0]?.product?.category ?? undefined,
+    });
 
-    const capiPayload = {
-      data: [{
-        event_name:    "Purchase",
-        event_time:    Math.floor(Date.now() / 1000),
-        action_source: "website",
-        event_source_url: `https://brandstack.in/s/${order.storeId}`,
-        // Hashed user data (SHA-256 in production)
-        user_data: {
-          ph: [order.customer.phone],
-          em: order.customer.email ? [order.customer.email] : [],
-          client_ip_address: "",
-          client_user_agent: "",
-          fbp: "",
-          fbc: order.fbclid ?? "",
-        },
-        custom_data: {
-          currency:   "INR",
-          value:      Number(order.total),
-          order_id:   order.orderNumber,
-          content_category: order.items[0]?.product?.category ?? "general",
-          // Custom: RTO quality signal — high-quality events get 2x weight in Meta's optimisation
-          custom_properties: { rto_risk: order.rtoRisk, event_quality: eventQuality },
-        },
-      }],
-    };
-
-    try {
-      await axios.post(
-        `${META_GRAPH}/${order.store.metaPixelId}/events`,
-        capiPayload,
-        { params: { access_token: META_TOKEN } }
-      );
-      fastify.log.info({ orderId, eventQuality }, "CAPI purchase event sent");
-    } catch (err: unknown) {
-      const error = err as { response?: { data?: unknown } };
-      fastify.log.error({ err: error.response?.data }, "CAPI event failed");
+    if (result.ok) {
+      fastify.log.info({ orderId }, "CAPI purchase event sent");
+    } else {
+      fastify.log.error({ orderId, error: result.error }, "CAPI event failed");
     }
 
     return reply.send({ ok: true });

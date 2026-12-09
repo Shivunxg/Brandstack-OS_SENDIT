@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 type CartItem = {
@@ -35,14 +35,28 @@ export default function CheckoutPage({ params }: { params: { slug: string } }) {
   const [paymentMode, setPaymentMode] = useState<"PREPAID" | "COD">("PREPAID");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [cartItems, setCartItems] = useState<CartItem[]>([]);
 
   const [address, setAddress] = useState<AddressForm>({
     name: "", phone: "", line1: "", line2: "",
     city: "", state: "Maharashtra", pincode: "",
   });
 
-  // In production, cart items come from localStorage / cart context
-  const cartItems: CartItem[] = [];
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("bs_cart") ?? "[]";
+      setCartItems(JSON.parse(raw));
+    } catch { setCartItems([]); }
+
+    function sync() {
+      try {
+        const raw = localStorage.getItem("bs_cart") ?? "[]";
+        setCartItems(JSON.parse(raw));
+      } catch { setCartItems([]); }
+    }
+    window.addEventListener("cart-updated", sync);
+    return () => window.removeEventListener("cart-updated", sync);
+  }, []);
 
   const subtotal = cartItems.reduce((s, i) => s + i.price * i.quantity, 0);
 
@@ -71,7 +85,9 @@ export default function CheckoutPage({ params }: { params: { slug: string } }) {
       }
 
       const { data } = await res.json();
-      router.push(`/s/${params.slug}/orders/${data.orderNumber}?placed=1`);
+      localStorage.removeItem("bs_cart");
+      window.dispatchEvent(new Event("cart-updated"));
+      router.push(`/s/${params.slug}?placed=${data.orderNumber}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
     } finally {

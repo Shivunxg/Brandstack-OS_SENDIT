@@ -2,11 +2,16 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { getStore, getProducts } from "@/lib/api";
+import { CartBadge } from "@/components/CartBadge";
 
-type Props = { params: Promise<{ slug: string }> };
+type Props = {
+  params: Promise<{ slug: string }>;
+  searchParams: Promise<{ placed?: string }>;
+};
 
-export default async function StorePage({ params }: Props) {
+export default async function StorePage({ params, searchParams }: Props) {
   const { slug } = await params;
+  const { placed } = await searchParams;
   const [store, products] = await Promise.all([
     getStore(slug),
     getProducts(slug),
@@ -16,6 +21,18 @@ export default async function StorePage({ params }: Props) {
 
   return (
     <div className="min-h-screen bg-white">
+      {/* Order confirmation banner */}
+      {placed && (
+        <div className="bg-green-600 px-4 py-3 text-sm text-white">
+          <div className="mx-auto flex max-w-5xl items-center gap-2">
+            <span className="text-base">✓</span>
+            <span>
+              Order <strong>#{placed}</strong> confirmed! We&apos;ll send WhatsApp updates on your delivery.
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Header */}
       <header className="border-b border-gray-100 px-4 py-4">
         <div className="mx-auto flex max-w-5xl items-center justify-between">
@@ -26,12 +43,7 @@ export default async function StorePage({ params }: Props) {
               <span className="text-xl font-bold text-gray-900">{store.name}</span>
             )}
           </Link>
-          <Link
-            href={`/s/${slug}/cart`}
-            className="rounded-full bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700"
-          >
-            Cart
-          </Link>
+          <CartBadge slug={slug} />
         </div>
       </header>
 
@@ -60,7 +72,7 @@ export default async function StorePage({ params }: Props) {
 }
 
 function ProductCard({ product, slug }: { product: Product; slug: string }) {
-  const image = Array.isArray(product.images) && product.images[0];
+  const image = Array.isArray(product.images) ? product.images[0] : undefined;
   const price = `₹${Number(product.price).toLocaleString("en-IN")}`;
 
   return (

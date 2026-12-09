@@ -6,29 +6,6 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
 
   // POST /orders — create order from storefront checkout
   fastify.post("/", {
-    schema: {
-      body: z.object({
-        storeSlug: z.string(),
-        items: z.array(z.object({
-          variantId: z.string(),
-          quantity: z.number().int().positive(),
-        })).min(1),
-        address: z.object({
-          name: z.string().min(1),
-          phone: z.string().regex(/^[6-9]\d{9}$/),
-          line1: z.string().min(1),
-          line2: z.string().optional(),
-          city: z.string().min(1),
-          state: z.string().min(1),
-          pincode: z.string().regex(/^\d{6}$/),
-        }),
-        paymentMode: z.enum(["PREPAID", "COD", "PARTIAL_COD"]),
-        couponCode: z.string().optional(),
-        fbclid: z.string().optional(),
-        utmSource: z.string().optional(),
-        utmCampaign: z.string().optional(),
-      }),
-    },
   }, async (request, reply) => {
     const body = request.body as OrderCreateBody;
 
@@ -135,10 +112,126 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
       },
     });
 
-    // Trigger WhatsApp COD confirm if HIGH risk
-    if (body.paymentMode === "COD" && risk === "HIGH") {
-      // TODO: queue WhatsApp OTP confirm message
+    const API_URL = process.env.API_URL ?? "http://localhost:4000";
+
+    // For COD orders, fire order-confirm WhatsApp immediately.
+    // PREPAID orders are handled by the Razorpay payment.captured webhook.
+    if (body.paymentMode !== "PREPAID") {
+      fetch(`${API_URL}/whatsapp/send/order-confirm`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderId: order.id }),
+      }).catch(() => {});
     }
+
+    // Fire CAPI Purchase event (fire-and-forget — uses seller's token if set, platform token otherwise)
+    fetch(`${API_URL}/ads/capi/purchase`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orderId: order.id }),
+    }).catch(() => {});
+
+    return reply.code(201).send({ ok: true, data: order });
+  });
+
+  // POST /orders/manual — seller records an order that came via Instagram DM or WhatsApp
+  fastify.post("/manual", {
+    preHandler: [fastify.authenticate],
+  }, async (request, reply) => {
+    const { sellerId } = request.user as { sellerId: string };
+    const body = request.body as ManualOrderBody;
+
+    const store = await fastify.db.store.findUnique({ where: { sellerId } });
+    if (!store) throw fastify.httpErrors.notFound("Store not found");
+
+    // Load products + variants
+    const variantIds = body.items.map((i) => i.variantId);
+    const variants = await fastify.db.productVariant.findMany({
+      where: { id: { in: variantIds }, product: { storeId: store.id } },
+      include: { product: true },
+    });
+
+    if (variants.length !== variantIds.length) {
+      throw fastify.httpErrors.badRequest("One or more products not found in your store");
+    }
+
+    // Build line items
+    const lineItems = body.items.map((item) => {
+      const variant = variants.find((v) => v.id === item.variantId)!;
+      return {
+        variantId: item.variantId,
+        productId: variant.productId,
+        title: variant.product.title,
+        variantTitle: variant.title !== "Default" ? variant.title : null,
+        sku: variant.sku,
+        price: item.price ?? Number(variant.price),
+        quantity: item.quantity,
+        imageUrl: variant.imageUrl,
+      };
+    });
+
+    const subtotal = lineItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
+    const total = subtotal; // manual orders: seller negotiated price, no extra tax line
+
+    // Upsert customer
+    const customer = await fastify.db.customer.upsert({
+      where: { storeId_phone: { storeId: store.id, phone: body.phone } },
+      create: { storeId: store.id, phone: body.phone, name: body.name },
+      update: { name: body.name },
+    });
+
+    // Generate order number
+    const now = new Date();
+    const prefix = `BS-${String(now.getFullYear()).slice(2)}${String(now.getMonth() + 1).padStart(2, "0")}`;
+    const count = await fastify.db.order.count({ where: { storeId: store.id } });
+    const orderNumber = `${prefix}-${String(count + 1).padStart(5, "0")}`;
+
+    const order = await fastify.db.order.create({
+      data: {
+        storeId: store.id,
+        customerId: customer.id,
+        orderNumber,
+        paymentMode: body.paymentMode as PaymentMode,
+        // Instagram DM / WhatsApp COD orders are assumed confirmed by the seller
+        status: "CONFIRMED",
+        paymentStatus: body.paymentMode === "PREPAID" ? "PAID" : "PENDING",
+        subtotal,
+        tax: 0,
+        total,
+        shippingName: body.name,
+        shippingPhone: body.phone,
+        shippingLine1: body.address.line1,
+        shippingLine2: body.address.line2,
+        shippingCity: body.address.city,
+        shippingState: body.address.state,
+        shippingPincode: body.address.pincode,
+        rtoRisk: "LOW", // seller vetted this customer via DM
+        rtoScore: 10,
+        source: body.source ?? "manual",
+        notes: body.notes,
+        items: { create: lineItems },
+      },
+      include: { items: true },
+    });
+
+    // Decrement stock
+    await Promise.all(
+      body.items.map((item) =>
+        fastify.db.productVariant.update({
+          where: { id: item.variantId },
+          data: { stock: { decrement: item.quantity } },
+        })
+      )
+    );
+
+    // Update customer counters
+    await fastify.db.customer.update({
+      where: { id: customer.id },
+      data: {
+        orderCount: { increment: 1 },
+        totalSpend: { increment: total },
+      },
+    });
 
     return reply.code(201).send({ ok: true, data: order });
   });
@@ -239,6 +332,19 @@ async function scoreRtoRisk(
 
   return { score, risk, action };
 }
+
+type ManualOrderBody = {
+  source: "instagram_dm" | "whatsapp" | "manual";
+  name: string;
+  phone: string;
+  address: {
+    line1: string; line2?: string;
+    city: string; state: string; pincode: string;
+  };
+  paymentMode: "PREPAID" | "COD" | "PARTIAL_COD";
+  items: Array<{ variantId: string; quantity: number; price?: number }>;
+  notes?: string;
+};
 
 type OrderCreateBody = {
   storeSlug: string;
