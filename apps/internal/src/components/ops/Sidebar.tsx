@@ -3,6 +3,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 
 const nav = [
+  { href: "/ops/sellers",       label: "Sellers",       icon: "storefront" },
   { href: "/ops/ndr",           label: "NDR Queue",     icon: "warning" },
   { href: "/ops/shipments",     label: "Shipments",     icon: "local_shipping" },
   { href: "/ops/escalations",   label: "Escalations",   icon: "priority_high" },

@@ -55,7 +55,7 @@ export default async function SellersPage({
           {["SUBMITTED", "VERIFIED", "REJECTED"].map((s) => (
             <a
               key={s}
-              href={`/sellers?kycStatus=${s}`}
+              href={`/admin/sellers?kycStatus=${s}`}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
                 searchParams.kycStatus === s
                   ? "bg-gray-900 text-white border-gray-900"
@@ -125,7 +125,7 @@ export default async function SellersPage({
                 </td>
                 <td className="px-4 py-3">
                   <a
-                    href={`/sellers/${s.id}`}
+                    href={`/admin/sellers/${s.id}`}
                     className="text-amber-600 hover:underline text-xs font-medium"
                   >
                     View →
