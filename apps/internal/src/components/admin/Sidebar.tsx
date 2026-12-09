@@ -3,12 +3,14 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 
 const nav = [
-  { href: "/admin/overview",  label: "Overview",   icon: "grid_view" },
-  { href: "/admin/sellers",   label: "Sellers",     icon: "storefront" },
-  { href: "/admin/orders",    label: "Orders",      icon: "shopping_bag" },
-  { href: "/admin/billing",   label: "Billing",     icon: "receipt_long" },
-  { href: "/admin/users",     label: "Team",        icon: "group" },
-  { href: "/admin/settings",  label: "Settings",    icon: "settings" },
+  { href: "/admin/overview",   label: "Overview",   icon: "grid_view" },
+  { href: "/admin/sellers",    label: "Sellers",     icon: "storefront" },
+  { href: "/admin/orders",     label: "Orders",      icon: "shopping_bag" },
+  { href: "/admin/ads",        label: "Meta Ads",    icon: "ads_click" },
+  { href: "/admin/whatsapp",   label: "WhatsApp",    icon: "chat" },
+  { href: "/admin/billing",    label: "Billing",     icon: "receipt_long" },
+  { href: "/admin/users",      label: "Team",        icon: "group" },
+  { href: "/admin/settings",   label: "Settings",    icon: "settings" },
 ];
 
 export function Sidebar() {

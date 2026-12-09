@@ -250,4 +250,99 @@ export const adminRoutes: FastifyPluginAsync = async (fastify) => {
       return { ok: true, data: users };
     }
   );
+
+  // ── Platform-wide Meta Ads ────────────────────────────────
+
+  fastify.get(
+    "/ads",
+    { preHandler: [fastify.authenticate, requireRole("ADMIN", "OPS")] },
+    async () => {
+      const [campaigns, totalSpend, storesWithMeta, activeCampaigns] = await Promise.all([
+        fastify.db.adCampaign.findMany({
+          take: 50,
+          orderBy: { createdAt: "desc" },
+          include: { store: { select: { name: true, slug: true, seller: { select: { name: true } } } } },
+        }),
+        fastify.db.adCampaign.aggregate({ _sum: { spend: true, impressions: true, purchases: true } }),
+        fastify.db.store.count({ where: { metaAdAccountId: { not: null } } }),
+        fastify.db.adCampaign.count({ where: { status: "ACTIVE" } }),
+      ]);
+
+      return {
+        ok: true,
+        data: {
+          campaigns,
+          stats: {
+            totalSpend: totalSpend._sum.spend ?? 0,
+            totalImpressions: totalSpend._sum.impressions ?? 0,
+            totalPurchases: totalSpend._sum.purchases ?? 0,
+            storesWithMeta,
+            activeCampaigns,
+          },
+        },
+      };
+    }
+  );
+
+  // ── Platform-wide WhatsApp ────────────────────────────────
+
+  fastify.get(
+    "/whatsapp",
+    { preHandler: [fastify.authenticate, requireRole("ADMIN", "OPS")] },
+    async () => {
+      const [configs, messageStats, byType] = await Promise.all([
+        fastify.db.whatsappConfig.findMany({
+          include: { store: { select: { name: true, slug: true, seller: { select: { name: true } } } } },
+          orderBy: { createdAt: "desc" },
+        }),
+        fastify.db.whatsappMessage.aggregate({ _count: true }),
+        fastify.db.whatsappMessage.groupBy({ by: ["type"], _count: { _all: true } }),
+      ]);
+
+      return {
+        ok: true,
+        data: {
+          configs,
+          stats: {
+            totalMessages: messageStats._count,
+            activeConfigs: configs.filter((c) => c.isActive).length,
+            totalConfigs: configs.length,
+            byType,
+          },
+        },
+      };
+    }
+  );
+
+  // ── Platform settings ─────────────────────────────────────
+
+  fastify.get(
+    "/settings",
+    { preHandler: [fastify.authenticate, requireRole("ADMIN")] },
+    async () => {
+      const [sellerCount, storeCount, productCount, orderCount] = await fastify.db.$transaction([
+        fastify.db.seller.count(),
+        fastify.db.store.count(),
+        fastify.db.product.count(),
+        fastify.db.order.count(),
+      ]);
+
+      return {
+        ok: true,
+        data: {
+          integrations: {
+            meta: { connected: !!process.env.META_SYSTEM_USER_TOKEN, businessManagerId: process.env.META_BUSINESS_MANAGER_ID ?? null },
+            swiftship: { connected: !!process.env.SWIFTSHIP_API_KEY },
+            supabase: { connected: !!process.env.SUPABASE_URL },
+          },
+          plans: [
+            { name: "GROWTH",    fee: "3.5%",          description: "Commission on delivered GMV — default" },
+            { name: "SCALE",     fee: "1% + ₹24,999/mo", description: "For ₹50L+/yr brands" },
+            { name: "SELF_SERVE",fee: "₹1,999/mo",     description: "Platform only, no managed ads" },
+          ],
+          counts: { sellers: sellerCount, stores: storeCount, products: productCount, orders: orderCount },
+        },
+      };
+    }
+  );
 };
