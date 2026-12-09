@@ -3,18 +3,13 @@ import { z } from "zod";
 import axios from "axios";
 import crypto from "crypto";
 import { sendCapiPurchase } from "../lib/capi.js";
+import { buildMetaCampaignConfig, META_GRAPH } from "../lib/metaCampaign.js";
 
 // Meta Marketing API + Google Ads proxy.
-// All brand ad accounts live under the Sendit Plus Business Manager
-// (Meta Partner access). This route layer handles:
-//   - Linking seller's Meta ad account / page / pixel
-//   - Campaign creation from templates
-//   - Daily performance sync
-//   - CAPI: sending delivered-order purchase events back to Meta
-
-const META_GRAPH = "https://graph.facebook.com/v21.0";
 const META_TOKEN = process.env.META_SYSTEM_USER_TOKEN ?? "";
 const META_BM_ID = process.env.META_BUSINESS_MANAGER_ID ?? "";
+const FEE_RATE   = 0.12; // 12% of monthly ad spend
+const GST_RATE   = 0.18;
 
 export const adsRoutes: FastifyPluginAsync = async (fastify) => {
 
@@ -184,7 +179,7 @@ export const adsRoutes: FastifyPluginAsync = async (fastify) => {
     return reply.send({ ok: true, data: { linked: true } });
   });
 
-  // POST /ads/campaigns — create campaign from template
+  // POST /ads/campaigns — calculate fee, create Razorpay order, store as PENDING_PAYMENT
   fastify.post("/campaigns", {
     preHandler: [fastify.authenticate],
   }, async (request, reply) => {
@@ -198,41 +193,91 @@ export const adsRoutes: FastifyPluginAsync = async (fastify) => {
       throw fastify.httpErrors.badRequest("Link Meta ad account first via /ads/meta/link");
     }
 
-    // Build campaign config from template
-    const campaignConfig = buildMetaCampaignConfig(body, store.metaPixelId);
+    // Fee calculation (all amounts in INR, Razorpay expects paise = ×100)
+    const monthlyBudget = body.dailyBudget * 30;
+    const feeAmount     = monthlyBudget * FEE_RATE;
+    const gstAmount     = feeAmount * GST_RATE;
+    const totalCharged  = feeAmount + gstAmount;
 
-    let externalId: string | null = null;
+    const RAZORPAY_KEY_ID     = process.env.RAZORPAY_KEY_ID ?? "";
+    const RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET ?? "";
 
-    if (body.platform === "META" && META_TOKEN) {
-      try {
-        const { data } = await axios.post(
-          `${META_GRAPH}/${store.metaAdAccountId}/campaigns`,
-          campaignConfig,
-          { params: { access_token: META_TOKEN } }
-        );
-        externalId = data.id;
-      } catch (err: unknown) {
-        const error = err as { response?: { data?: unknown } };
-        fastify.log.error({ err: error.response?.data }, "Meta campaign creation failed");
-        // Store campaign in DB with DRAFT status; retry later
+    // Create Razorpay order
+    let razorpayOrderId: string;
+    try {
+      const rzRes = await fetch("https://api.razorpay.com/v1/orders", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": "Basic " + Buffer.from(`${RAZORPAY_KEY_ID}:${RAZORPAY_KEY_SECRET}`).toString("base64"),
+        },
+        body: JSON.stringify({
+          amount:   Math.round(totalCharged * 100), // paise
+          currency: "INR",
+          receipt:  `ads_${Date.now()}`,
+          notes:    { storeId: store.id, type: "ad_spend_fee" },
+        }),
+      });
+      const rzData = await rzRes.json() as { id?: string; error?: { description: string } };
+      if (!rzRes.ok || !rzData.id) {
+        fastify.log.error({ rzData }, "Razorpay order creation failed");
+        throw fastify.httpErrors.badGateway("Payment gateway error. Try again.");
       }
+      razorpayOrderId = rzData.id;
+    } catch (err: unknown) {
+      if ((err as { statusCode?: number }).statusCode) throw err;
+      throw fastify.httpErrors.badGateway("Could not reach payment gateway.");
     }
 
-    const campaign = await fastify.db.adCampaign.create({
+    // Persist campaign + invoice in a transaction
+    const [campaign] = await fastify.db.$transaction([
+      fastify.db.adCampaign.create({
+        data: {
+          storeId:     store.id,
+          platform:    body.platform,
+          externalId:  null,
+          name:        body.name,
+          template:    body.template,
+          objective:   body.objective ?? "CONVERSIONS",
+          dailyBudget: body.dailyBudget,
+          status:      "PENDING_PAYMENT",
+          startDate:   body.startDate ? new Date(body.startDate) : new Date(),
+        },
+      }),
+    ]);
+
+    await fastify.db.adSpendInvoice.create({
       data: {
-        storeId:    store.id,
-        platform:   body.platform,
-        externalId,
-        name:       body.name,
-        template:   body.template,
-        objective:  body.objective ?? "CONVERSIONS",
-        dailyBudget: body.dailyBudget,
-        status:     externalId ? "ACTIVE" : "DRAFT",
-        startDate:  body.startDate ? new Date(body.startDate) : new Date(),
+        storeId:        store.id,
+        campaignId:     campaign.id,
+        monthlyBudget,
+        feeRate:        FEE_RATE,
+        feeAmount,
+        gstAmount,
+        totalCharged,
+        status:         "PENDING",
+        razorpayOrderId,
       },
     });
 
-    return reply.code(201).send({ ok: true, data: campaign });
+    return reply.code(201).send({
+      ok: true,
+      data: {
+        campaign,
+        payment: {
+          razorpayOrderId,
+          razorpayKeyId: RAZORPAY_KEY_ID,
+          amount: Math.round(totalCharged * 100),
+          feeBreakdown: {
+            monthlyBudget:  Number(monthlyBudget.toFixed(2)),
+            feeRate:        FEE_RATE,
+            feeAmount:      Number(feeAmount.toFixed(2)),
+            gstAmount:      Number(gstAmount.toFixed(2)),
+            totalCharged:   Number(totalCharged.toFixed(2)),
+          },
+        },
+      },
+    });
   });
 
   // GET /ads/campaigns — list campaigns for a store
@@ -345,34 +390,6 @@ export const adsRoutes: FastifyPluginAsync = async (fastify) => {
     return reply.send({ ok: true, data: { synced: campaigns.length } });
   });
 };
-
-function buildMetaCampaignConfig(
-  body: CampaignCreateBody,
-  pixelId: string | null,
-) {
-  const templateConfigs: Record<string, Record<string, unknown>> = {
-    advantage_plus: {
-      name:      body.name,
-      objective: "OUTCOME_SALES",
-      status:    "ACTIVE",
-      special_ad_categories: [],
-    },
-    catalog_retarget: {
-      name:      body.name,
-      objective: "OUTCOME_SALES",
-      status:    "ACTIVE",
-      special_ad_categories: [],
-    },
-    lookalike: {
-      name:      body.name,
-      objective: "OUTCOME_SALES",
-      status:    "ACTIVE",
-      special_ad_categories: [],
-    },
-  };
-
-  return templateConfigs[body.template] ?? templateConfigs["advantage_plus"];
-}
 
 type MetaLinkBody  = { adAccountId: string; pageId: string; pixelId: string; catalogId?: string };
 type CampaignCreateBody = {

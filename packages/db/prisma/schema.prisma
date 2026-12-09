@@ -86,6 +86,11 @@ model Store {
   timezone  String  @default("Asia/Kolkata")
   isLive    Boolean @default(false)
 
+  // SwiftShip integration
+  swiftshipApiKey        String?
+  swiftshipStoreCode     String?  // matches store_code in SwiftShip webhook events
+  swiftshipWebhookSecret String?  // HMAC-SHA256 secret for webhook verification
+
   // Onboarding checklist flags
   catalogDone   Boolean @default(false)
   paymentDone   Boolean @default(false)
@@ -99,8 +104,9 @@ model Store {
   collections    Collection[]
   customers      Customer[]
   orders         Order[]
-  adCampaigns    AdCampaign[]
-  whatsappConfig WhatsappConfig?
+  adCampaigns     AdCampaign[]
+  adSpendInvoices AdSpendInvoice[]
+  whatsappConfig  WhatsappConfig?
   coupons        Coupon[]
 
   @@map("stores")
@@ -340,6 +346,7 @@ model Order {
   rtoEvents  RtoEvent[]
   fee        PlatformFee?
 
+  @@unique([storeId, orderNumber])
   @@map("orders")
 }
 
@@ -495,6 +502,30 @@ model PlatformFee {
   @@map("platform_fees")
 }
 
+model AdSpendInvoice {
+  id         String     @id @default(cuid())
+  storeId    String
+  store      Store      @relation(fields: [storeId], references: [id])
+  campaignId String     @unique
+  campaign   AdCampaign @relation(fields: [campaignId], references: [id])
+
+  monthlyBudget   Decimal @db.Decimal(12, 2) // dailyBudget × 30
+  feeRate         Decimal @db.Decimal(5, 4)  // 0.1200 = 12%
+  feeAmount       Decimal @db.Decimal(12, 2)
+  gstAmount       Decimal @db.Decimal(12, 2)
+  totalCharged    Decimal @db.Decimal(12, 2)
+
+  status            AdSpendInvoiceStatus @default(PENDING)
+  razorpayOrderId   String?
+  razorpayPaymentId String?
+  paidAt            DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("ad_spend_invoices")
+}
+
 // ─────────────────────────────────────────────────────────────
 // ADS ENGINE
 // ─────────────────────────────────────────────────────────────
@@ -533,7 +564,8 @@ model AdCampaign {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  adSets AdSet[]
+  adSets         AdSet[]
+  adSpendInvoice AdSpendInvoice?
 
   @@map("ad_campaigns")
 }
@@ -685,6 +717,7 @@ enum AdPlatform {
 
 enum CampaignStatus {
   DRAFT
+  PENDING_PAYMENT
   ACTIVE
   PAUSED
   COMPLETED
@@ -700,6 +733,13 @@ enum FeeStatus {
   PENDING
   DEDUCTED
   WAIVED
+}
+
+enum AdSpendInvoiceStatus {
+  PENDING
+  PAID
+  WAIVED
+  FAILED
 }
 
 enum WaMessageType {

@@ -314,6 +314,67 @@ export const adminRoutes: FastifyPluginAsync = async (fastify) => {
     }
   );
 
+  // ── Billing / ad spend invoice ledger ────────────────────────
+
+  fastify.get(
+    "/billing",
+    { preHandler: [fastify.authenticate, requireRole("ADMIN")] },
+    async (request) => {
+      const { page = 1, limit = 50, status } =
+        request.query as { page?: number; limit?: number; status?: string };
+
+      const where = status ? { status: status as "PENDING" | "PAID" | "WAIVED" | "FAILED" } : {};
+
+      const [invoices, total, stats, pendingSum, paidSum] = await Promise.all([
+        fastify.db.adSpendInvoice.findMany({
+          where,
+          skip: (Number(page) - 1) * Number(limit),
+          take: Number(limit),
+          orderBy: { createdAt: "desc" },
+          include: {
+            campaign: { select: { id: true, name: true, platform: true, dailyBudget: true } },
+            store:    { select: { name: true, seller: { select: { name: true } } } },
+          },
+        }),
+        fastify.db.adSpendInvoice.count({ where }),
+        fastify.db.adSpendInvoice.aggregate({
+          _sum: { feeAmount: true, gstAmount: true, totalCharged: true },
+          _count: true,
+        }),
+        fastify.db.adSpendInvoice.aggregate({
+          where: { status: "PENDING" },
+          _sum: { totalCharged: true },
+          _count: true,
+        }),
+        fastify.db.adSpendInvoice.aggregate({
+          where: { status: "PAID" },
+          _sum: { totalCharged: true },
+          _count: true,
+        }),
+      ]);
+
+      return {
+        ok: true,
+        data: {
+          invoices,
+          total,
+          page: Number(page),
+          limit: Number(limit),
+          stats: {
+            totalFees:     stats._sum.feeAmount    ?? 0,
+            totalGst:      stats._sum.gstAmount    ?? 0,
+            totalCharged:  stats._sum.totalCharged ?? 0,
+            invoiceCount:  stats._count,
+            pendingAmount: pendingSum._sum.totalCharged ?? 0,
+            pendingCount:  pendingSum._count,
+            paidAmount:    paidSum._sum.totalCharged ?? 0,
+            paidCount:     paidSum._count,
+          },
+        },
+      };
+    }
+  );
+
   // ── Platform settings ─────────────────────────────────────
 
   fastify.get(

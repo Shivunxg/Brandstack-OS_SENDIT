@@ -14,6 +14,7 @@ import { adsRoutes }      from "./routes/ads.js";
 import { whatsappRoutes } from "./routes/whatsapp.js";
 import { webhookRoutes }  from "./routes/webhooks.js";
 import { adminRoutes }    from "./routes/admin.js";
+import { billingRoutes }  from "./routes/billing.js";
 import { opsRoutes }      from "./routes/ops.js";
 import { importRoutes }   from "./routes/import.js";
 import { tenantPlugin }   from "./plugins/tenant.js";
@@ -97,6 +98,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(whatsappRoutes, { prefix: "/whatsapp" });
   await app.register(webhookRoutes,  { prefix: "/webhooks" });
   await app.register(adminRoutes,    { prefix: "/admin" });
+  await app.register(billingRoutes,  { prefix: "/billing" });
   await app.register(opsRoutes,      { prefix: "/ops" });
   await app.register(importRoutes,   { prefix: "/import" });
 

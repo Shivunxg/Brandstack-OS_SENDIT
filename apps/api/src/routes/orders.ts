@@ -1,6 +1,7 @@
 import { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { PaymentMode, RtoRisk } from "@brandstack/db";
+import { triggerDeliveryActions } from "../lib/orderLifecycle.js";
 
 export const orderRoutes: FastifyPluginAsync = async (fastify) => {
 
@@ -234,6 +235,64 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
     });
 
     return reply.code(201).send({ ok: true, data: order });
+  });
+
+  // PATCH /orders/:id/status — seller manually advances order status
+  fastify.patch("/:id/status", { preHandler: [fastify.authenticate] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const { sellerId } = request.user as { sellerId: string };
+
+    const schema = z.object({
+      status: z.enum(["SHIPPED", "DELIVERED", "CANCELLED"]),
+    });
+    const parsed = schema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ ok: false, error: parsed.error.flatten() });
+
+    const store = await fastify.db.store.findUnique({
+      where: { sellerId },
+      select: { id: true, slug: true, metaPixelId: true, capiAccessToken: true },
+    });
+    if (!store) throw fastify.httpErrors.notFound("Store not found");
+
+    const order = await fastify.db.order.findFirst({
+      where: { id, storeId: store.id },
+      select: { id: true, orderNumber: true, status: true, total: true, shippingPhone: true, storeId: true },
+    });
+    if (!order) throw fastify.httpErrors.notFound("Order not found");
+
+    const { status } = parsed.data;
+
+    // Validate forward-only state machine
+    const allowed: Record<string, string[]> = {
+      PENDING:    ["CONFIRMED", "CANCELLED"],
+      CONFIRMED:  ["SHIPPED", "CANCELLED"],
+      PROCESSING: ["SHIPPED", "CANCELLED"],
+      SHIPPED:    ["DELIVERED", "CANCELLED"],
+    };
+    if (!allowed[order.status]?.includes(status)) {
+      return reply.code(400).send({ ok: false, error: `Cannot transition from ${order.status} to ${status}` });
+    }
+
+    await fastify.db.order.update({ where: { id: order.id }, data: { status } });
+
+    if (status === "SHIPPED") {
+      // Create a placeholder shipment so the order reflects shipped state
+      await fastify.db.shipment.upsert({
+        where:  { orderId: order.id },
+        create: { orderId: order.id, status: "PICKED_UP" },
+        update: { status: "PICKED_UP" },
+      });
+    }
+
+    if (status === "DELIVERED") {
+      await fastify.db.shipment.updateMany({
+        where: { orderId: order.id },
+        data:  { status: "DELIVERED", deliveredAt: new Date() },
+      });
+      await triggerDeliveryActions(fastify.db, { ...order, total: Number(order.total), store });
+    }
+
+    return reply.send({ ok: true, data: { id: order.id, status } });
   });
 
   // GET /orders/:id — seller fetches order detail
