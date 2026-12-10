@@ -323,7 +323,7 @@ export function ManualOrderModal({ onClose, onSaved }: Props) {
               Cancel
             </button>
             <button onClick={save} disabled={saving}
-              className="flex-1 rounded-xl bg-brand-600 py-2.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-50 transition-colors">
+              className="flex-1 rounded-xl bg-brand-500 py-2.5 text-sm font-semibold text-white hover:bg-brand-600 disabled:opacity-50 transition-colors">
               {saving ? "Saving…" : "Create Order"}
             </button>
           </div>

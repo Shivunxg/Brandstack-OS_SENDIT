@@ -201,7 +201,7 @@ export default function EditProductPage() {
             href={`/s/${storeSlug}/${status === "ACTIVE" ? id : "#"}`}
             target="_blank"
             rel="noopener"
-            className="ml-auto text-xs text-brand-600 hover:text-brand-800"
+            className="ml-auto text-xs text-brand-600 hover:text-brand-700"
           >
             View on storefront ↗
           </a>
@@ -340,7 +340,7 @@ export default function EditProductPage() {
             <button
               type="button"
               onClick={addVariant}
-              className="text-xs font-medium text-brand-600 hover:text-brand-800"
+              className="text-xs font-medium text-brand-600 hover:text-brand-700"
             >
               + Add variant
             </button>
@@ -413,7 +413,7 @@ export default function EditProductPage() {
                     onClick={() => toggleCollection(col.id)}
                     className={`rounded-lg px-3 py-1.5 text-xs font-medium border transition-colors ${
                       inCol
-                        ? "bg-brand-600 text-white border-brand-600"
+                        ? "bg-brand-500 text-white border-brand-600"
                         : "bg-white text-gray-600 border-gray-200 hover:border-brand-400"
                     }`}
                   >
@@ -437,7 +437,7 @@ export default function EditProductPage() {
           <button
             type="submit"
             disabled={saving}
-            className="rounded-lg bg-brand-600 px-6 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60 transition-colors"
+            className="rounded-lg bg-brand-500 px-6 py-2 text-sm font-semibold text-white hover:bg-brand-600 disabled:opacity-60 transition-colors"
           >
             {saving ? "Saving…" : "Save Changes"}
           </button>

@@ -253,7 +253,7 @@ export default function NewProductPage() {
             <button
               type="button"
               onClick={addVariant}
-              className="text-xs font-semibold text-brand-600 hover:text-brand-800"
+              className="text-xs font-semibold text-brand-600 hover:text-brand-700"
             >
               + Add variant
             </button>
@@ -353,7 +353,7 @@ export default function NewProductPage() {
           <button
             type="submit"
             disabled={saving}
-            className="rounded-lg bg-brand-600 px-6 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60 transition-colors"
+            className="rounded-lg bg-brand-500 px-6 py-2 text-sm font-semibold text-white hover:bg-brand-600 disabled:opacity-60 transition-colors"
           >
             {saving ? "Saving…" : "Save Product"}
           </button>
