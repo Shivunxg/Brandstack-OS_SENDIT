@@ -176,6 +176,53 @@ export const whatsappRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   // GET /whatsapp/messages — message log for a store
+  // GET /whatsapp/broadcasts — list broadcast campaigns
+  fastify.get("/broadcasts", {
+    preHandler: [fastify.authenticate],
+  }, async (request) => {
+    const { sellerId } = request.user as { sellerId: string };
+    const store = await fastify.db.store.findUnique({ where: { sellerId } });
+    if (!store) throw fastify.httpErrors.notFound("Store not found");
+
+    const broadcasts = await fastify.db.whatsappBroadcast.findMany({
+      where: { storeId: store.id },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+    });
+    return { ok: true, data: broadcasts };
+  });
+
+  // POST /whatsapp/broadcasts — create a broadcast campaign
+  fastify.post("/broadcasts", {
+    preHandler: [fastify.authenticate],
+  }, async (request, reply) => {
+    const { sellerId } = request.user as { sellerId: string };
+    const schema = z.object({
+      name:         z.string().min(2).max(100),
+      templateName: z.string().min(2).max(80),
+      segment:      z.enum(["ALL", "COD_ONLY", "PREPAID_ONLY", "RTO_RISK"]).default("ALL"),
+      scheduledAt:  z.string().datetime().optional(),
+    });
+    const parsed = schema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ ok: false, error: parsed.error.flatten() });
+
+    const store = await fastify.db.store.findUnique({ where: { sellerId } });
+    if (!store) throw fastify.httpErrors.notFound("Store not found");
+
+    const broadcast = await fastify.db.whatsappBroadcast.create({
+      data: {
+        storeId:      store.id,
+        name:         parsed.data.name,
+        templateName: parsed.data.templateName,
+        segment:      parsed.data.segment,
+        status:       parsed.data.scheduledAt ? "SCHEDULED" : "DRAFT",
+        scheduledAt:  parsed.data.scheduledAt ? new Date(parsed.data.scheduledAt) : null,
+      },
+    });
+
+    return reply.code(201).send({ ok: true, data: broadcast });
+  });
+
   fastify.get("/messages", {
     preHandler: [fastify.authenticate],
   }, async (request) => {

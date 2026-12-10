@@ -10,6 +10,8 @@ type StoreStatus = {
   whatsappConnected: boolean;
   swiftshipConnected: boolean;
   swiftshipStoreCode: string | null;
+  googleAdsConnected: boolean;
+  googleAdsCustomerId: string | null;
   whatsappConfig?: {
     phoneNumberId: string | null;
     isActive: boolean;
@@ -91,6 +93,10 @@ export default function ConnectionsPage() {
   const [ssWebhookSecret, setSsWebhookSecret] = useState("");
   const [ssSaving, setSsSaving]             = useState(false);
 
+  // Google Ads
+  const [gadsCustomerId, setGadsCustomerId] = useState("");
+  const [gadsSaving, setGadsSaving]         = useState(false);
+
   const showToast = (ok: boolean, text: string) => {
     setToast({ ok, text });
     setTimeout(() => setToast(null), 4000);
@@ -106,6 +112,7 @@ export default function ConnectionsPage() {
         if (data?.metaPixelId) setPixelId(data.metaPixelId);
         if (data?.whatsappConfig?.phoneNumberId) setWaPhone(data.whatsappConfig.phoneNumberId);
         if (data?.swiftshipStoreCode) setSsStoreCode(data.swiftshipStoreCode);
+        if (data?.googleAdsCustomerId) setGadsCustomerId(data.googleAdsCustomerId);
       })
       .finally(() => setLoading(false));
   }, []);
@@ -205,7 +212,28 @@ export default function ConnectionsPage() {
     );
   }
 
-  const connected = [store?.capiConnected, store?.whatsappConnected, store?.swiftshipConnected].filter(Boolean).length;
+  async function saveGoogleAds(e: React.FormEvent) {
+    e.preventDefault();
+    setGadsSaving(true);
+    const token = localStorage.getItem("bs_token");
+    try {
+      const res = await fetch(`${API}/stores/me/google-ads`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ customerId: gadsCustomerId }),
+      });
+      const data = await res.json() as { ok?: boolean; message?: string };
+      if (!res.ok) throw new Error(data.message ?? "Failed to save");
+      showToast(true, "Google Ads Customer ID saved — ROAS data will sync on campaign reports.");
+      setStore((s) => s ? { ...s, googleAdsConnected: true, googleAdsCustomerId: gadsCustomerId } : s);
+    } catch (err) {
+      showToast(false, (err as Error).message);
+    } finally {
+      setGadsSaving(false);
+    }
+  }
+
+  const connected = [store?.capiConnected, store?.whatsappConnected, store?.swiftshipConnected, store?.googleAdsConnected].filter(Boolean).length;
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -233,13 +261,14 @@ export default function ConnectionsPage() {
         <div className="bg-white rounded-xl border border-gray-200 px-5 py-4">
           <div className="flex items-center justify-between mb-3">
             <p className="text-sm font-semibold text-gray-700">Integration progress</p>
-            <span className="text-sm font-bold text-brand-600">{connected}/3 connected</span>
+            <span className="text-sm font-bold text-brand-600">{connected}/4 connected</span>
           </div>
           <div className="flex gap-1.5">
             {[
               { label: "Meta CAPI",    ok: store?.capiConnected ?? false },
               { label: "WhatsApp",     ok: store?.whatsappConnected ?? false },
               { label: "SwiftShip",    ok: store?.swiftshipConnected ?? false },
+              { label: "Google Ads",   ok: store?.googleAdsConnected ?? false },
             ].map((step) => (
               <div key={step.label} className="flex-1">
                 <div className={`h-1.5 rounded-full mb-1.5 ${step.ok ? "bg-green-500" : "bg-gray-200"}`} />
@@ -489,6 +518,44 @@ export default function ConnectionsPage() {
               className="rounded-lg bg-brand-500 px-5 py-2 text-sm font-semibold text-white hover:bg-brand-600 disabled:opacity-50 transition-colors"
             >
               {ssSaving ? "Saving…" : store?.swiftshipConnected ? "Update SwiftShip" : "Connect SwiftShip"}
+            </button>
+          </form>
+        </IntegrationCard>
+
+        {/* ── Google Ads ── */}
+        <IntegrationCard
+          connected={store?.googleAdsConnected ?? false}
+          title="Google Ads"
+          description="Link your Google Ads Customer ID to surface ROAS and campaign spend on your Growth dashboard."
+          icon={
+            <svg viewBox="0 0 24 24" fill="none" stroke={store?.googleAdsConnected ? "#16a34a" : "#9ca3af"} strokeWidth="1.75" className="h-5 w-5">
+              <circle cx="12" cy="12" r="10"/><polyline points="8 12 12 16 16 12"/><line x1="12" y1="8" x2="12" y2="16"/>
+            </svg>
+          }
+        >
+          <div className="rounded-lg bg-blue-50 border border-blue-200 px-4 py-3 text-xs text-blue-800">
+            <strong>Where to find it:</strong> Google Ads → Admin → Account settings → Customer ID (10-digit number, e.g. 123-456-7890). Remove hyphens before pasting.
+          </div>
+
+          <form onSubmit={saveGoogleAds} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1.5">Google Ads Customer ID</label>
+              <input
+                required
+                value={gadsCustomerId}
+                onChange={(e) => setGadsCustomerId(e.target.value)}
+                placeholder="1234567890"
+                className={inp}
+              />
+              <p className="text-[11px] text-gray-400 mt-1">Enter digits only — no hyphens</p>
+            </div>
+
+            <button
+              type="submit"
+              disabled={gadsSaving}
+              className="rounded-lg bg-brand-500 px-5 py-2 text-sm font-semibold text-white hover:bg-brand-600 disabled:opacity-50 transition-colors"
+            >
+              {gadsSaving ? "Saving…" : store?.googleAdsConnected ? "Update Google Ads" : "Connect Google Ads"}
             </button>
           </form>
         </IntegrationCard>

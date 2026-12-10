@@ -73,6 +73,11 @@ model Store {
   metaUserAccessToken  String?  // OAuth user token for Meta Marketing API (ads_read)
   ga4MeasurementId     String?
 
+  // Google Ads
+  googleAdsCustomerId   String?  // e.g. 123-456-7890
+  googleAdsRefreshToken String?  // OAuth refresh token for Google Ads API
+  googleAdsConnected    Boolean  @default(false)
+
   // Pickup address (for SwiftShip shipment creation)
   pickupName    String?
   pickupPhone   String?
@@ -637,11 +642,43 @@ model WhatsappMessage {
   externalId String?         // BSP message ID
   failReason String?
 
+  broadcastId String?
+  broadcast   WhatsappBroadcast? @relation(fields: [broadcastId], references: [id])
+
   createdAt DateTime  @default(now())
   sentAt    DateTime?
   readAt    DateTime?
 
   @@map("whatsapp_messages")
+}
+
+model WhatsappBroadcast {
+  id      String @id @default(cuid())
+  storeId String
+
+  name         String
+  templateName String
+  segment      String    @default("ALL") // ALL | CHAMPIONS | AT_RISK | NEW | LAPSED
+  status       BroadcastStatus @default(DRAFT)
+  scheduledAt  DateTime?
+  sentAt       DateTime?
+  totalSent    Int       @default(0)
+  totalFailed  Int       @default(0)
+
+  messages  WhatsappMessage[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("whatsapp_broadcasts")
+}
+
+enum BroadcastStatus {
+  DRAFT
+  SCHEDULED
+  SENDING
+  SENT
+  FAILED
 }
 
 // ─────────────────────────────────────────────────────────────

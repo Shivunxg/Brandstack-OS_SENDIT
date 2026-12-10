@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { InstagramImportModal } from "./InstagramImportModal";
+import { MarketplaceImportModal } from "./MarketplaceImportModal";
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 
@@ -39,8 +40,9 @@ export default function ProductsPage() {
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [q, setQ]                 = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
-  const [showImport, setShowImport]   = useState(false);
+  const [showImport, setShowImport]       = useState(false);
   const [showCsvImport, setShowCsvImport] = useState(false);
+  const [showUrlImport, setShowUrlImport] = useState(false);
   const [csvFile, setCsvFile]     = useState<File | null>(null);
   const [csvUploading, setCsvUploading] = useState(false);
   const [csvResult, setCsvResult] = useState<{ created: number; skipped: number; errors: { row: number; message: string }[] } | null>(null);
@@ -190,6 +192,16 @@ export default function ProductsPage() {
                 <polyline points="9 14 12 11 15 14"/>
               </svg>
               Import CSV
+            </button>
+            <button
+              onClick={() => setShowUrlImport(true)}
+              className="flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3.5 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 transition-colors"
+            >
+              <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+              </svg>
+              Import from URL
             </button>
             <button
               onClick={() => setShowImport(true)}
@@ -397,6 +409,14 @@ export default function ProductsPage() {
           )}
         </div>
       </div>
+
+      {/* Marketplace URL import */}
+      {showUrlImport && (
+        <MarketplaceImportModal
+          onClose={() => setShowUrlImport(false)}
+          onSaved={() => { setShowUrlImport(false); setStatusFilter("ALL"); load(); showToast(true, "Product imported from marketplace."); }}
+        />
+      )}
 
       {/* Instagram import */}
       {showImport && (

@@ -179,6 +179,22 @@ export const storeRoutes: FastifyPluginAsync = async (fastify) => {
     return reply.send({ ok: true, data: { storeCode: store.swiftshipStoreCode, connected: true } });
   });
 
+  // POST /stores/me/google-ads — save Google Ads Customer ID
+  fastify.post("/me/google-ads", { preHandler: [fastify.authenticate] }, async (request, reply) => {
+    const { sellerId } = request.user as { sellerId: string };
+    const schema = z.object({ customerId: z.string().min(6).max(20) });
+    const parsed = schema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ ok: false, error: parsed.error.flatten() });
+
+    const cleanId = parsed.data.customerId.replace(/[^0-9]/g, "");
+    await fastify.db.store.update({
+      where: { sellerId },
+      data: { googleAdsCustomerId: cleanId, googleAdsConnected: true },
+    });
+
+    return reply.send({ ok: true, data: { customerId: cleanId, connected: true } });
+  });
+
   fastify.patch("/me", { preHandler: [fastify.authenticate] }, async (request, reply) => {
     const { sellerId } = request.user as { sellerId: string };
     const parsed = updateStoreSchema.safeParse(request.body);
