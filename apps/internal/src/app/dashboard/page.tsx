@@ -70,6 +70,7 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [adStats, setAdStats] = useState<{ totalSpend: number; totalDeliveredRev: number } | null>(null);
   const [storeName, setStoreName] = useState("");
+  const [setupIncomplete, setSetupIncomplete] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const toast = useCallback((msg: string, ok = true) => {
@@ -98,7 +99,14 @@ export default function DashboardPage() {
         .catch(() => {}),
       fetch(`${API}/stores/me`, { headers: { Authorization: `Bearer ${token}` } })
         .then((r) => r.json())
-        .then((d) => setStoreName(d.data?.name ?? ""))
+        .then((d) => {
+          const s = d.data;
+          setStoreName(s?.name ?? "");
+          const done = !!localStorage.getItem("bs_onboarding_done");
+          if (!done && (!s?.razorpayKeyId || !s?.swiftshipConfig?.storeCode)) {
+            setSetupIncomplete(true);
+          }
+        })
         .catch(() => {}),
     ]).finally(() => setLoading(false));
   }, [router, toast]);
@@ -166,6 +174,25 @@ export default function DashboardPage() {
       </div>
 
       <div className="max-w-6xl mx-auto px-6 py-8 space-y-6">
+
+        {/* Setup incomplete banner */}
+        {setupIncomplete && (
+          <div className="flex items-start gap-3 rounded-xl border border-brand-200 bg-brand-50 px-4 py-3.5">
+            <svg className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+            </svg>
+            <div className="flex-1">
+              <p className="text-sm font-semibold text-amber-900">Finish setting up your store</p>
+              <p className="text-xs text-amber-700 mt-0.5">Connect payments and shipping to start fulfilling orders.</p>
+            </div>
+            <Link
+              href="/dashboard/onboarding"
+              className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-brand-500 hover:bg-brand-600 text-white text-xs font-semibold transition-colors"
+            >
+              Complete setup →
+            </Link>
+          </div>
+        )}
 
         {/* Header */}
         <div className="flex items-start justify-between gap-4 flex-wrap">

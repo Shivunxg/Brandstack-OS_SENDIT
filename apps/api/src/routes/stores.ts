@@ -75,12 +75,14 @@ export const storeRoutes: FastifyPluginAsync = async (fastify) => {
       ok: true,
       data: {
         ...store,
-        capiAccessToken:    store.capiAccessToken    ? "***configured***" : null,
-        swiftshipApiKey:    store.swiftshipApiKey    ? "***configured***" : null,
+        capiAccessToken:        store.capiAccessToken        ? "***configured***" : null,
+        swiftshipApiKey:        store.swiftshipApiKey        ? "***configured***" : null,
         swiftshipWebhookSecret: store.swiftshipWebhookSecret ? "***configured***" : null,
-        capiConnected:      !!(store.metaPixelId && store.capiAccessToken),
-        whatsappConnected:  !!(store.whatsappConfig?.isActive),
-        swiftshipConnected: !!(store.swiftshipApiKey && store.swiftshipStoreCode),
+        metaUserAccessToken:    store.metaUserAccessToken    ? "***configured***" : null,
+        capiConnected:          !!(store.metaPixelId && store.capiAccessToken),
+        whatsappConnected:      !!(store.whatsappConfig?.isActive),
+        swiftshipConnected:     !!(store.swiftshipApiKey && store.swiftshipStoreCode),
+        metaConnected:          !!(store.metaAdAccountId),
       },
     };
   });

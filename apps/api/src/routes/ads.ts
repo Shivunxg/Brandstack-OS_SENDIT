@@ -260,11 +260,17 @@ export const adsRoutes: FastifyPluginAsync = async (fastify) => {
       },
     });
 
+    const invoice = await fastify.db.adSpendInvoice.findFirst({
+      where: { storeId: store.id, campaignId: campaign.id },
+      select: { id: true },
+    });
+
     return reply.code(201).send({
       ok: true,
       data: {
         campaign,
         payment: {
+          invoiceId:      invoice?.id ?? null,
           razorpayOrderId,
           razorpayKeyId: RAZORPAY_KEY_ID,
           amount: Math.round(totalCharged * 100),

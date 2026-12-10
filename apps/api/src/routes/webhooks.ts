@@ -1,7 +1,7 @@
 import { FastifyPluginAsync } from "fastify";
 import axios from "axios";
 import crypto from "crypto";
-import { triggerDeliveryActions } from "../lib/orderLifecycle.js";
+import { triggerDeliveryActions, triggerNdrOpsAlert } from "../lib/orderLifecycle.js";
 import { buildMetaCampaignConfig, META_GRAPH } from "../lib/metaCampaign.js";
 
 // Incoming webhooks from payment gateways and Meta
@@ -103,39 +103,55 @@ export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   // POST /webhooks/swiftship — delivery status events from SwiftShip
+  // Store is identified by ?store=<storeId> query param set when registering the webhook URL.
   fastify.post("/swiftship", async (request, reply) => {
+    const { store: storeId } = request.query as Record<string, string>;
     const body = request.body as SwiftShipEvent;
-    if (!body?.event || !body?.store_code) return reply.code(400).send({ ok: false, error: "Missing event or store_code" });
 
+    if (!body?.event) return reply.code(400).send({ ok: false, error: "Missing event" });
+
+    // Look up store by query param storeId, or fall back to swiftshipStoreCode from legacy payload
     const store = await fastify.db.store.findFirst({
-      where: { swiftshipStoreCode: body.store_code },
-      include: { whatsappConfig: true },
+      where: storeId
+        ? { id: storeId }
+        : { swiftshipStoreCode: (body as unknown as { store_code?: string }).store_code ?? "" },
+      include: { whatsappConfig: true, seller: { select: { plan: true } } },
     });
     if (!store) return reply.code(200).send({ ok: true }); // ack unknown store silently
 
-    // Verify HMAC signature when secret is configured
+    // HMAC verification: SwiftShip signs timestamp + "." + rawBody with whsec_... secret
     if (store.swiftshipWebhookSecret) {
-      const sig = request.headers["x-swiftship-signature"] as string;
-      const expected = crypto
+      const sig       = request.headers["x-swiftship-signature"] as string;
+      const timestamp = request.headers["x-swiftship-timestamp"] as string;
+      const rawBody   = JSON.stringify(body);
+      const signed    = timestamp ? `${timestamp}.${rawBody}` : rawBody;
+      const expected  = crypto
         .createHmac("sha256", store.swiftshipWebhookSecret)
-        .update(JSON.stringify(body))
+        .update(signed)
         .digest("hex");
-      if (sig !== expected) return reply.code(400).send({ ok: false, error: "Invalid signature" });
+      if (!sig || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
+        return reply.code(400).send({ ok: false, error: "Invalid signature" });
+      }
     }
 
-    const { event, data } = body;
+    const { event, eventId, data } = body;
+    const awb = data.awbNumber ?? data.awb;
 
-    // ── order.created: manual/Instagram order placed directly in SwiftShip ──
-    if (event === "order.created" && data.customer?.phone) {
+    // ── order.created: new shipment booked in SwiftShip ──────────────────────
+    if (event === "order.created") {
+      const phone = data.receiver?.phone ?? data.customer?.phone;
+      if (!phone) return reply.code(200).send({ ok: true });
+
+      const customerName = data.receiver?.name ?? data.customer?.name ?? "Customer";
       const customer = await fastify.db.customer.upsert({
-        where: { storeId_phone: { storeId: store.id, phone: data.customer.phone } },
-        create: { storeId: store.id, phone: data.customer.phone, name: data.customer.name ?? "Customer" },
-        update: { name: data.customer.name ?? "Customer" },
+        where: { storeId_phone: { storeId: store.id, phone } },
+        create: { storeId: store.id, phone, name: customerName },
+        update: { name: customerName },
       });
 
-      const orderNum = data.reference_number ?? `SS-${data.order_id ?? Date.now()}`;
-      const orderTotal = data.cod_amount ?? data.shipment_value ?? 0;
-      const paymentMode = data.payment_mode === "PREPAID" ? "PREPAID" : "COD";
+      const orderNum    = data.orderNumber ?? data.reference_number ?? `SS-${data.orderId ?? Date.now()}`;
+      const orderTotal  = data.codAmount ?? data.cod_amount ?? data.orderAmount ?? data.shipment_value ?? 0;
+      const paymentMode = (data.paymentMethod ?? data.payment_mode) === "PREPAID" ? "PREPAID" : "COD";
 
       await fastify.db.order.upsert({
         where: { storeId_orderNumber: { storeId: store.id, orderNumber: orderNum } },
@@ -149,37 +165,38 @@ export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
           paymentStatus:   paymentMode === "PREPAID" ? "PAID" : "PENDING",
           subtotal:        orderTotal,
           total:           orderTotal,
-          shippingName:    data.customer.name ?? "Customer",
-          shippingPhone:   data.customer.phone,
-          shippingLine1:   data.customer.address?.line1 ?? "",
-          shippingCity:    data.customer.address?.city ?? "",
-          shippingState:   data.customer.address?.state ?? "",
-          shippingPincode: data.customer.address?.pincode ?? "",
+          shippingName:    customerName,
+          shippingPhone:   phone,
+          shippingLine1:   data.receiver?.address ?? data.customer?.address?.line1 ?? "",
+          shippingCity:    data.receiver?.city    ?? data.customer?.address?.city ?? "",
+          shippingState:   data.receiver?.state   ?? data.customer?.address?.state ?? "",
+          shippingPincode: data.receiver?.pincode ?? data.customer?.address?.pincode ?? "",
           rtoRisk:         "MEDIUM",
         },
         update: { status: "CONFIRMED" },
       });
     }
 
-    // ── shipment.created: AWB generated, parcel booked ──
-    if (event === "shipment.created" && data.awb) {
-      const order = await findOrderByRef(fastify.db, store.id, data.reference_number, data.awb);
+    // ── shipment.created: AWB assigned, parcel manifested ────────────────────
+    if (event === "shipment.created" && awb) {
+      const orderNum = data.orderNumber ?? data.reference_number;
+      const order = await findOrderByRef(fastify.db, store.id, orderNum, awb);
       if (order) {
         const shipment = await fastify.db.shipment.upsert({
           where: { orderId: order.id },
           create: {
             orderId:      order.id,
-            awb:          data.awb,
-            courier:      data.courier ?? null,
+            awb,
+            courier:      data.courierPartner ?? data.courier ?? null,
             status:       "PICKED_UP",
-            swiftshipId:  data.shipment_id ?? data.awb,
+            swiftshipId:  data.shipment_id ?? awb,
             trackingUrl:  data.tracking_url ?? null,
           },
           update: {
-            awb:         data.awb,
-            courier:     data.courier ?? undefined,
+            awb,
+            courier:     data.courierPartner ?? data.courier ?? undefined,
             status:      "PICKED_UP",
-            swiftshipId: data.shipment_id ?? data.awb,
+            swiftshipId: data.shipment_id ?? awb,
             trackingUrl: data.tracking_url ?? undefined,
           },
         });
@@ -192,43 +209,60 @@ export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
       }
     }
 
-    // ── shipment.delivered: delivery confirmed ──
-    if (event === "shipment.delivered" && data.awb) {
-      const order = await findOrderByRef(fastify.db, store.id, data.reference_number, data.awb);
+    // ── shipment.delivered: delivery confirmed ───────────────────────────────
+    if (event === "shipment.delivered" && awb) {
+      const orderNum = data.orderNumber ?? data.reference_number;
+      const order = await findOrderByRef(fastify.db, store.id, orderNum, awb);
       if (order) {
         await fastify.db.order.update({ where: { id: order.id }, data: { status: "DELIVERED" } });
         await fastify.db.shipment.updateMany({
           where: { orderId: order.id },
-          data: { status: "DELIVERED", deliveredAt: data.delivered_at ? new Date(data.delivered_at) : new Date() },
+          data: {
+            status:      "DELIVERED",
+            deliveredAt: data.deliveredAt ?? data.delivered_at
+              ? new Date(data.deliveredAt ?? data.delivered_at!)
+              : new Date(),
+          },
         });
         await triggerDeliveryActions(fastify.db, { ...order, store });
       }
     }
 
-    // ── shipment.ndr: delivery attempt failed ──
-    if (event === "shipment.ndr" && data.awb) {
-      const shipment = await fastify.db.shipment.findUnique({ where: { awb: data.awb } });
+    // ── shipment.ndr: failed delivery attempt ────────────────────────────────
+    if (event === "shipment.ndr" && awb) {
+      const shipment = await fastify.db.shipment.findUnique({
+        where: { awb },
+        include: { order: { select: { id: true, storeId: true, orderNumber: true } } },
+      });
       if (shipment) {
+        const attempt = data.attemptCount ?? data.attempt_count ?? 1;
+        const reason  = data.ndrReason ?? data.ndr_reason ?? "unspecified";
         await fastify.db.shipment.update({ where: { id: shipment.id }, data: { status: "NDR" } });
         await fastify.db.ndrEvent.create({
-          data: {
-            shipmentId: shipment.id,
-            reason:     data.ndr_reason ?? "unspecified",
-            attempt:    data.attempt_count ?? 1,
-          },
+          data: { shipmentId: shipment.id, reason, attempt },
         });
         fetch(`${process.env.API_URL ?? "http://localhost:4000"}/whatsapp/send/ndr-rescue`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ shipmentId: shipment.id }),
+          body: JSON.stringify({ shipmentId: shipment.id, attempt }),
         }).catch(() => {});
+        if (shipment.order) {
+          triggerNdrOpsAlert({
+            storeId:     shipment.order.storeId,
+            orderId:     shipment.order.id,
+            orderNumber: shipment.order.orderNumber,
+            awb,
+            reason,
+            attempt,
+          });
+        }
       }
     }
 
-    // ── shipment.rto: return to origin initiated ──
-    if (event === "shipment.rto" && data.awb) {
+    // ── shipment.rto: return to origin ───────────────────────────────────────
+    if (event === "shipment.rto" && awb) {
       const shipment = await fastify.db.shipment.findUnique({
-        where: { awb: data.awb },
+        where: { awb },
         select: { id: true, orderId: true },
       });
       if (shipment) {
@@ -237,6 +271,8 @@ export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
       }
     }
 
+    // Always ACK with 200 — SwiftShip retries on non-200
+    void eventId; // idempotency key available for future dedup table
     return reply.send({ ok: true });
   });
 
@@ -268,23 +304,46 @@ type RazorpayEvent = {
   };
 };
 
+// SwiftShip webhook payload — matches their v1 schema (Dec 2026)
 type SwiftShipEvent = {
-  event: string;
-  store_code: string;
+  event:     string;
+  eventId?:  string;      // idempotency key
   timestamp?: string;
   data: {
+    // order identifiers (camelCase = current API; snake_case = legacy fallback)
+    orderId?:         string;
+    orderNumber?:     string;
+    merchantId?:      string;
+    // legacy snake_case equivalents
     order_id?:        string;
     reference_number?: string;
     shipment_id?:     string;
-    awb?:             string;
-    courier?:         string;
+
+    // shipment fields
+    awbNumber?:       string; // current API
+    awb?:             string; // legacy
+    courierPartner?:  string;
+    courier?:         string; // legacy
     tracking_url?:    string;
+
+    // order financials
+    orderAmount?:     number;
+    codAmount?:       number;
+    paymentMethod?:   string;
+    // legacy
     payment_mode?:    string;
     cod_amount?:      number;
     shipment_value?:  number;
-    ndr_reason?:      string;
-    attempt_count?:   number;
-    delivered_at?:    string;
+
+    // receiver / customer
+    receiver?: {
+      name?:    string;
+      phone:    string;
+      address?: string;
+      city?:    string;
+      state?:   string;
+      pincode?: string;
+    };
     customer?: {
       name?:  string;
       phone:  string;
@@ -295,6 +354,19 @@ type SwiftShipEvent = {
         pincode?: string;
       };
     };
+
+    // NDR / delivery
+    ndrReason?:    string;
+    attemptCount?: number;
+    deliveredAt?:  string;
+    // legacy
+    ndr_reason?:   string;
+    attempt_count?: number;
+    delivered_at?: string;
+    rtoInitiatedAt?: string;
+    rtoReason?:    string;
+
+    status?: string;
   };
 };
 

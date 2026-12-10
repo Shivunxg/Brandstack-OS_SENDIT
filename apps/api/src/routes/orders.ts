@@ -283,7 +283,7 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
 
     const store = await fastify.db.store.findUnique({
       where: { sellerId },
-      select: { id: true, slug: true, metaPixelId: true, capiAccessToken: true },
+      select: { id: true, slug: true, metaPixelId: true, capiAccessToken: true, seller: { select: { plan: true } } },
     });
     if (!store) throw fastify.httpErrors.notFound("Store not found");
 
