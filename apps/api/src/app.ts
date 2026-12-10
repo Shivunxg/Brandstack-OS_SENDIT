@@ -19,6 +19,8 @@ import { collectionRoutes }  from "./routes/collections.js";
 import { couponRoutes }      from "./routes/coupons.js";
 import { opsRoutes }         from "./routes/ops.js";
 import { importRoutes }   from "./routes/import.js";
+import { digestRoutes }   from "./routes/digest.js";
+import { creativeRoutes } from "./routes/creative.js";
 import { tenantPlugin }   from "./plugins/tenant.js";
 import { prismaPlugin }   from "./plugins/prisma.js";
 import { supabasePlugin } from "./plugins/supabase.js";
@@ -105,6 +107,8 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(couponRoutes,     { prefix: "/coupons" });
   await app.register(opsRoutes,        { prefix: "/ops" });
   await app.register(importRoutes,   { prefix: "/import" });
+  await app.register(digestRoutes,   { prefix: "/digest" });
+  await app.register(creativeRoutes, { prefix: "/creative" });
 
   app.get("/health", async () => ({
     status: "ok",
