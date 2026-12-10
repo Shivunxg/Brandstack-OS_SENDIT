@@ -119,9 +119,14 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
         rtoScore: score,
         rtoRisk: risk as RtoRisk,
         rtoAction: action,
-        fbclid: body.fbclid,
-        utmSource: body.utmSource,
-        utmCampaign: body.utmCampaign,
+        source:      body.source      ?? "storefront",
+        fbclid:      body.fbclid      ?? null,
+        gclid:       body.gclid       ?? null,
+        utmSource:   body.utmSource   ?? null,
+        utmMedium:   body.utmMedium   ?? null,
+        utmCampaign: body.utmCampaign ?? null,
+        utmContent:  body.utmContent  ?? null,
+        adCampaignId: body.adCampaignId ?? null,
         items: { create: lineItems },
       },
       include: { items: true },
@@ -241,7 +246,8 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
         shippingPincode: body.address.pincode,
         rtoRisk: "LOW", // seller vetted this customer via DM
         rtoScore: 10,
-        source: body.source ?? "manual",
+        source:       body.source       ?? "manual",
+        adCampaignId: body.adCampaignId ?? null,
         notes: body.notes,
         items: { create: lineItems },
       },
@@ -436,6 +442,7 @@ type ManualOrderBody = {
   paymentMode: "PREPAID" | "COD" | "PARTIAL_COD";
   items: Array<{ variantId: string; quantity: number; price?: number }>;
   notes?: string;
+  adCampaignId?: string;
 };
 
 type OrderCreateBody = {
@@ -448,6 +455,11 @@ type OrderCreateBody = {
   paymentMode: "PREPAID" | "COD" | "PARTIAL_COD";
   couponCode?: string;
   fbclid?: string;
+  gclid?: string;
   utmSource?: string;
+  utmMedium?: string;
   utmCampaign?: string;
+  utmContent?: string;
+  source?: string;        // "storefront" | "whatsapp" | "instagram" — defaults to "storefront"
+  adCampaignId?: string;
 };

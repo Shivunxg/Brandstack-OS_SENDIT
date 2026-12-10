@@ -327,13 +327,14 @@ model Order {
   rtoAction String? // "confirm" | "whatsapp_confirm" | "partial_cod" | "hold"
 
   // Ad attribution
-  fbclid      String?
-  gclid       String?
-  utmSource   String?
-  utmMedium   String?
-  utmCampaign String?
-  utmContent  String?
-  landingSite String?
+  adCampaignId String?       // FK to AdCampaign — set on capture page or manual tag
+  fbclid       String?
+  gclid        String?
+  utmSource    String?
+  utmMedium    String?
+  utmCampaign  String?
+  utmContent   String?
+  landingSite  String?
 
   // Coupon
   couponCode     String?

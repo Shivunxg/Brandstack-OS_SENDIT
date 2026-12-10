@@ -175,6 +175,75 @@ export const whatsappRoutes: FastifyPluginAsync = async (fastify) => {
     return reply.send({ ok: true });
   });
 
+  // POST /whatsapp/inbound — Gupshup inbound message webhook
+  // When a customer messages the seller's WhatsApp number (e.g. from a Click-to-WhatsApp ad),
+  // auto-reply with the store's order capture page link.
+  fastify.post("/inbound", async (request, reply) => {
+    const body = request.body as {
+      app?: string;
+      type?: string;
+      payload?: {
+        source?: string;      // customer's phone
+        type?:   string;      // "text" | "image" etc.
+        payload?: { text?: string };
+        sender?:  { phone?: string; name?: string };
+      };
+      // Some Gupshup plans send flat fields
+      phone?: string;
+      waNumber?: string;      // seller's WA number = phoneNumberId
+    };
+
+    // Identify seller's WhatsApp number from payload
+    const sellerPhone = body.waNumber ?? body.app ?? null;
+    const customerPhone = body.payload?.source ?? body.payload?.sender?.phone ?? null;
+    if (!customerPhone) return reply.code(200).send({ ok: true });
+
+    // Look up store by WhatsApp config phone number
+    let storeSlug: string | null = null;
+    if (sellerPhone) {
+      const config = await fastify.db.whatsappConfig.findFirst({
+        where: { phoneNumberId: sellerPhone, isActive: true },
+        select: { store: { select: { slug: true } } },
+      });
+      storeSlug = config?.store?.slug ?? null;
+    }
+
+    if (!storeSlug) return reply.code(200).send({ ok: true });
+
+    const storeFrontUrl = process.env.STOREFRONT_URL ?? "https://brandstack.in";
+    const orderLink     = `${storeFrontUrl}/s/${storeSlug}/order?ref=wa_inbound&utm_source=whatsapp&utm_medium=inbound`;
+
+    // Auto-reply with order link via Gupshup
+    const config = await fastify.db.whatsappConfig.findFirst({
+      where: { store: { slug: storeSlug }, isActive: true },
+      select: { phoneNumberId: true, accessToken: true },
+    });
+
+    if (config?.phoneNumberId && config.accessToken) {
+      try {
+        await fetch("https://api.gupshup.io/wa/api/v1/msg", {
+          method: "POST",
+          headers: { apikey: config.accessToken, "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            channel:     "whatsapp",
+            source:      config.phoneNumberId,
+            destination: customerPhone,
+            message: JSON.stringify({
+              type: "text",
+              text: `Hi! 👋 Tap the link below to place your order instantly:\n\n${orderLink}\n\nFill in your details, pick your products, and confirm. We'll send you WhatsApp updates! 🚀`,
+            }),
+            "src.name": storeSlug,
+          }).toString(),
+          signal: AbortSignal.timeout(8_000),
+        });
+      } catch (err) {
+        fastify.log.warn({ err, storeSlug }, "Inbound WA auto-reply failed");
+      }
+    }
+
+    return reply.code(200).send({ ok: true });
+  });
+
   // GET /whatsapp/messages — message log for a store
   // GET /whatsapp/broadcasts — list broadcast campaigns
   fastify.get("/broadcasts", {
