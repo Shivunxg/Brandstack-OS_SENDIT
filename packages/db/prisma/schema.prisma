@@ -328,10 +328,12 @@ model Order {
 
   // Ad attribution
   fbclid      String?
+  gclid       String?
   utmSource   String?
   utmMedium   String?
   utmCampaign String?
   utmContent  String?
+  landingSite String?
 
   // Coupon
   couponCode     String?

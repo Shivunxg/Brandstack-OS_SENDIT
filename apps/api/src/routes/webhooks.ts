@@ -159,7 +159,7 @@ export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
           storeId:         store.id,
           customerId:      customer.id,
           orderNumber:     orderNum,
-          source:          "swiftship",
+          source:          data.channel     ?? "swiftship",
           status:          "CONFIRMED",
           paymentMode:     paymentMode as "COD" | "PREPAID",
           paymentStatus:   paymentMode === "PREPAID" ? "PAID" : "PENDING",
@@ -172,6 +172,14 @@ export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
           shippingState:   data.receiver?.state   ?? data.customer?.address?.state ?? "",
           shippingPincode: data.receiver?.pincode ?? data.customer?.address?.pincode ?? "",
           rtoRisk:         "MEDIUM",
+          // Attribution — populated when SwiftShip forwards UTM data from Shopify/external storefronts
+          utmSource:   data.utmSource   ?? null,
+          utmMedium:   data.utmMedium   ?? null,
+          utmCampaign: data.utmCampaign ?? null,
+          utmContent:  data.utmContent  ?? null,
+          fbclid:      data.fbclid      ?? null,
+          gclid:       data.gclid       ?? null,
+          landingSite: data.landingSite ?? null,
         },
         update: { status: "CONFIRMED" },
       });
@@ -365,6 +373,16 @@ type SwiftShipEvent = {
     delivered_at?: string;
     rtoInitiatedAt?: string;
     rtoReason?:    string;
+
+    // Attribution — forwarded from Shopify/external storefront landing_site
+    channel?:     string;   // "shopify" | "woocommerce" | "swiftship" | "manual" | "whatsapp"
+    utmSource?:   string;
+    utmMedium?:   string;
+    utmCampaign?: string;
+    utmContent?:  string;
+    fbclid?:      string;
+    gclid?:       string;
+    landingSite?: string;
 
     status?: string;
   };
