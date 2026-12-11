@@ -24,6 +24,7 @@ export default function EditProductPage() {
   const [compareAt, setCompareAt] = useState("");
   const [category, setCategory] = useState("");
   const [hsnCode, setHsnCode] = useState("");
+  const [taxRate, setTaxRate] = useState("18");
   const [weight, setWeight] = useState("");
   const [tags, setTags] = useState("");
   const [imageUrls, setImageUrls] = useState("");
@@ -56,6 +57,7 @@ export default function EditProductPage() {
         setCompareAt(p.compareAt ? String(p.compareAt) : "");
         setCategory(p.category ?? "");
         setHsnCode(p.hsnCode ?? "");
+        setTaxRate(p.taxRate != null ? String(p.taxRate) : "18");
         setWeight(p.weight ? String(p.weight) : "");
         setTags((p.tags ?? []).join(", "));
         setImageUrls((p.images ?? []).map((img: { url: string }) => img.url).join("\n"));
@@ -170,6 +172,7 @@ export default function EditProductPage() {
           compareAt: compareAt ? parseFloat(compareAt) : null,
           category: category || null,
           hsnCode: hsnCode || null,
+          taxRate: parseFloat(taxRate) || 18,
           weight: weight ? parseFloat(weight) : null,
           tags: tags.split(",").map((t) => t.trim()).filter(Boolean),
           images,
@@ -265,7 +268,7 @@ export default function EditProductPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-3 gap-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Category</label>
               <input
@@ -281,6 +284,20 @@ export default function EditProductPage() {
                 onChange={(e) => setHsnCode(e.target.value)}
                 className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-300"
               />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">GST Rate (%)</label>
+              <select
+                value={taxRate}
+                onChange={(e) => setTaxRate(e.target.value)}
+                className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-300"
+              >
+                <option value="0">0% (Exempt)</option>
+                <option value="5">5%</option>
+                <option value="12">12%</option>
+                <option value="18">18%</option>
+                <option value="28">28%</option>
+              </select>
             </div>
           </div>
 

@@ -128,6 +128,7 @@ export const productRoutes: FastifyPluginAsync = async (fastify) => {
         images: body.images,
         tags: body.tags,
         hsnCode: body.hsnCode,
+        taxRate: body.taxRate,
         category: body.category,
         weight: body.weight,
         variants: {
@@ -264,6 +265,7 @@ const productBodySchema = z.object({
   images: z.array(z.object({ url: z.string(), alt: z.string().optional(), position: z.number() })).default([]),
   tags: z.array(z.string()).default([]),
   hsnCode: z.string().optional(),
+  taxRate: z.number().min(0).max(28).default(18),
   category: z.string().optional(),
   weight: z.number().positive().optional(),
   variants: z.array(z.object({

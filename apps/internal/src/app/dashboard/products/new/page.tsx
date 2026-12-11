@@ -19,6 +19,7 @@ export default function NewProductPage() {
   const [compareAt, setCompareAt] = useState("");
   const [category, setCategory] = useState("");
   const [hsnCode, setHsnCode] = useState("");
+  const [taxRate, setTaxRate] = useState("18");
   const [weight, setWeight] = useState("");
   const [tags, setTags] = useState("");
   const [imageUrls, setImageUrls] = useState("");
@@ -69,6 +70,7 @@ export default function NewProductPage() {
           compareAt: compareAt ? parseFloat(compareAt) : undefined,
           category: category || undefined,
           hsnCode: hsnCode || undefined,
+          taxRate: parseFloat(taxRate) || 18,
           weight: weight ? parseFloat(weight) : undefined,
           tags: tags.split(",").map((t) => t.trim()).filter(Boolean),
           images,
@@ -168,7 +170,7 @@ export default function NewProductPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-3 gap-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Category</label>
               <input
@@ -186,6 +188,20 @@ export default function NewProductPage() {
                 placeholder="6109"
                 className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-300"
               />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">GST Rate (%)</label>
+              <select
+                value={taxRate}
+                onChange={(e) => setTaxRate(e.target.value)}
+                className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-300"
+              >
+                <option value="0">0% (Exempt)</option>
+                <option value="5">5%</option>
+                <option value="12">12%</option>
+                <option value="18">18%</option>
+                <option value="28">28%</option>
+              </select>
             </div>
           </div>
 
