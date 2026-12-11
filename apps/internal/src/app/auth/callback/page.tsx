@@ -11,8 +11,29 @@ export default function AuthCallback() {
 
   useEffect(() => {
     async function handle() {
-      const { data: { session }, error: err } = await supabase.auth.getSession();
-      if (err || !session) { setError("Could not retrieve session. Please try again."); return; }
+      // Support both PKCE (code param) and implicit (hash) flows
+      const params = new URLSearchParams(window.location.search);
+      const code = params.get("code");
+
+      let session = null;
+
+      if (code) {
+        // PKCE flow — exchange code for session
+        const { data, error: exchErr } = await supabase.auth.exchangeCodeForSession(code);
+        if (exchErr || !data.session) {
+          setError("Could not complete sign-in. Please try again.");
+          return;
+        }
+        session = data.session;
+      } else {
+        // Implicit flow — session already in hash, getSession reads it
+        const { data, error: sessErr } = await supabase.auth.getSession();
+        if (sessErr || !data.session) {
+          setError("Could not retrieve session. Please try again.");
+          return;
+        }
+        session = data.session;
+      }
 
       const token = session.access_token;
 
