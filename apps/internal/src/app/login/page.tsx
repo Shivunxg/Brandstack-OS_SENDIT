@@ -61,11 +61,21 @@ export default function LoginPage() {
   // ── Google ───────────────────────────────────────────────────
   async function handleGoogle() {
     setGoogleLoading(true); setError("");
-    const { error } = await supabase.auth.signInWithOAuth({
+    const redirectTo = `${BASE}/auth/callback`;
+    console.log("[Google OAuth] redirectTo:", redirectTo);
+    const { data, error } = await supabase.auth.signInWithOAuth({
       provider: "google",
-      options: { redirectTo: `${BASE}/auth/callback` },
+      options: { redirectTo, skipBrowserRedirect: true },
     });
-    if (error) { setError(error.message); setGoogleLoading(false); }
+    console.log("[Google OAuth] data:", data, "error:", error);
+    if (error) { setError(error.message); setGoogleLoading(false); return; }
+    if (data?.url) {
+      console.log("[Google OAuth] redirecting to:", data.url);
+      window.location.href = data.url;
+    } else {
+      setError("OAuth URL not returned. Check browser console.");
+      setGoogleLoading(false);
+    }
   }
 
   // ── Phone OTP ────────────────────────────────────────────────
