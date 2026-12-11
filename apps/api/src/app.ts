@@ -3,6 +3,7 @@ import Fastify, { FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
 import sensible from "@fastify/sensible";
 import rateLimit from "@fastify/rate-limit";
+import { jwtVerify } from "jose";
 
 import { authRoutes }     from "./routes/auth.js";
 import { sellerRoutes }   from "./routes/sellers.js";
@@ -44,6 +45,8 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(supabasePlugin);
 
   // ── Authenticate decorator ───────────────────────────────────
+  const jwtSecret = new TextEncoder().encode(process.env.SUPABASE_JWT_SECRET ?? "");
+
   app.decorate("authenticate", async (
     request: import("fastify").FastifyRequest,
     reply:   import("fastify").FastifyReply,
@@ -53,28 +56,37 @@ export async function buildApp(): Promise<FastifyInstance> {
       if (!authHeader?.startsWith("Bearer ")) throw new Error("No token");
       const token = authHeader.slice(7);
 
-      const { data: { user }, error } = await app.supabase.auth.getUser(token);
-      if (error || !user) throw new Error("Invalid token");
+      // Verify JWT locally — avoids a Supabase Auth network round-trip per request
+      let supabaseId: string;
+      if (process.env.SUPABASE_JWT_SECRET) {
+        const { payload } = await jwtVerify(token, jwtSecret);
+        supabaseId = payload.sub as string;
+      } else {
+        // Fallback: remote verification (dev without secret set)
+        const { data: { user }, error } = await app.supabase.auth.getUser(token);
+        if (error || !user) throw new Error("Invalid token");
+        supabaseId = user.id;
+      }
 
       // Check platform_users first (more reliable than app_metadata JWT claims)
-      const platformUser = await app.db.platformUser.findUnique({ where: { supabaseId: user.id } });
+      const platformUser = await app.db.platformUser.findUnique({ where: { supabaseId } });
       if (platformUser) {
         if (!platformUser.isActive) throw new Error("Account inactive");
         (request as any).user = {
-          supabaseId: user.id,
-          sellerId:   platformUser.id,
-          role:       platformUser.role,
-          email:      platformUser.email,
+          supabaseId,
+          sellerId: platformUser.id,
+          role:     platformUser.role,
+          email:    platformUser.email,
         };
       } else {
-        const seller = await app.db.seller.findUnique({ where: { supabaseId: user.id } });
+        const seller = await app.db.seller.findUnique({ where: { supabaseId } });
         if (!seller) throw new Error("Seller profile not found");
         (request as any).user = {
-          supabaseId: user.id,
-          sellerId:   seller.id,
-          role:       seller.role,
-          phone:      seller.phone ?? undefined,
-          email:      seller.email ?? undefined,
+          supabaseId,
+          sellerId: seller.id,
+          role:     seller.role,
+          phone:    seller.phone ?? undefined,
+          email:    seller.email ?? undefined,
         };
       }
     } catch {
