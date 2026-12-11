@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 
 type CartItem = {
   variantId: string;
@@ -11,7 +11,8 @@ type CartItem = {
   imageUrl?: string;
 };
 
-export default function CartPage({ params }: { params: { slug: string } }) {
+export default function CartPage() {
+  const { slug } = useParams<{ slug: string }>();
   const router = useRouter();
   const [items, setItems] = useState<CartItem[]>([]);
 
@@ -50,9 +51,9 @@ export default function CartPage({ params }: { params: { slug: string } }) {
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <header className="border-b bg-white px-4 py-4">
+      <header className="border-b bg-white px-4 py-4 sticky top-0 z-10">
         <div className="mx-auto flex max-w-2xl items-center justify-between">
-          <Link href={`/s/${params.slug}`} className="text-sm text-brand-600 hover:underline">
+          <Link href={`/s/${slug}`} className="text-sm text-brand-600 hover:underline">
             ← Continue shopping
           </Link>
           <h1 className="text-lg font-bold text-gray-900">Your Cart</h1>
@@ -67,7 +68,7 @@ export default function CartPage({ params }: { params: { slug: string } }) {
             <p className="mb-2 text-lg font-semibold text-gray-900">Your cart is empty</p>
             <p className="mb-6 text-sm text-gray-500">Add some products to get started</p>
             <Link
-              href={`/s/${params.slug}`}
+              href={`/s/${slug}`}
               className="inline-block rounded-xl bg-brand-600 px-6 py-3 text-sm font-semibold text-white hover:bg-brand-700"
             >
               Browse Products
@@ -82,15 +83,16 @@ export default function CartPage({ params }: { params: { slug: string } }) {
                   className={`flex items-center gap-4 px-5 py-4 ${idx < items.length - 1 ? "border-b border-gray-100" : ""}`}
                 >
                   {item.imageUrl ? (
-                    <img src={item.imageUrl} alt={item.title} className="h-16 w-16 rounded-lg object-cover" />
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={item.imageUrl} alt={item.title} className="h-16 w-16 rounded-lg object-cover shrink-0" />
                   ) : (
-                    <div className="h-16 w-16 rounded-lg bg-gray-100 flex items-center justify-center text-2xl">📦</div>
+                    <div className="h-16 w-16 rounded-lg bg-gray-100 flex items-center justify-center text-2xl shrink-0">📦</div>
                   )}
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium text-gray-900 truncate">{item.title}</p>
                     <p className="text-sm text-brand-600 font-semibold mt-0.5">₹{item.price.toLocaleString("en-IN")}</p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     <button
                       onClick={() => updateQty(item.variantId, -1)}
                       className="flex h-7 w-7 items-center justify-center rounded-full border border-gray-200 text-sm font-medium text-gray-600 hover:border-brand-400 hover:text-brand-600"
@@ -105,7 +107,7 @@ export default function CartPage({ params }: { params: { slug: string } }) {
                       +
                     </button>
                   </div>
-                  <div className="w-20 text-right">
+                  <div className="w-20 text-right shrink-0">
                     <p className="text-sm font-semibold tabular-nums">₹{(item.price * item.quantity).toLocaleString("en-IN")}</p>
                     <button
                       onClick={() => remove(item.variantId)}
@@ -130,8 +132,8 @@ export default function CartPage({ params }: { params: { slug: string } }) {
             </div>
 
             <button
-              onClick={() => router.push(`/s/${params.slug}/checkout`)}
-              className="w-full rounded-xl bg-brand-600 py-4 text-sm font-semibold text-white shadow-sm hover:bg-brand-700"
+              onClick={() => router.push(`/s/${slug}/checkout`)}
+              className="w-full rounded-xl bg-brand-600 py-4 text-sm font-semibold text-white shadow-sm hover:bg-brand-700 transition-colors"
             >
               Proceed to Checkout →
             </button>

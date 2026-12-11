@@ -23,6 +23,21 @@ export default async function StoreLayout({ children, params }: Props) {
   const store = await getStore(slug);
   if (!store) notFound();
 
+  if (!store.isLive) {
+    return (
+      <div className="min-h-screen bg-white flex flex-col items-center justify-center px-6 text-center gap-4">
+        {store.logoUrl && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={store.logoUrl} alt={store.name} className="h-14 w-auto object-contain mb-2" />
+        )}
+        <h1 className="text-2xl font-bold text-gray-900">{store.name}</h1>
+        <p className="text-gray-500 text-sm max-w-xs">
+          We&apos;re getting things ready. Check back soon!
+        </p>
+      </div>
+    );
+  }
+
   return (
     <>
       {/* Inject Meta Pixel if configured */}

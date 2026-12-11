@@ -1,22 +1,14 @@
 "use client";
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
 
-type CartItem = {
-  variantId: string;
-  title: string;
-  price: number;
-  quantity: number;
-};
+const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+
+type CartItem = { variantId: string; title: string; price: number; quantity: number };
 
 type AddressForm = {
-  name: string;
-  phone: string;
-  line1: string;
-  line2: string;
-  city: string;
-  state: string;
-  pincode: string;
+  name: string; phone: string; line1: string; line2: string;
+  city: string; state: string; pincode: string;
 };
 
 const INDIAN_STATES = [
@@ -29,52 +21,63 @@ const INDIAN_STATES = [
   "Daman and Diu","Delhi","Jammu and Kashmir","Ladakh","Lakshadweep","Puducherry",
 ];
 
-export default function CheckoutPage({ params }: { params: { slug: string } }) {
+declare global {
+  interface Window {
+    Razorpay: new (opts: Record<string, unknown>) => { open(): void };
+  }
+}
+
+export default function CheckoutPage() {
+  const { slug } = useParams<{ slug: string }>();
   const router = useRouter();
-  const [step, setStep] = useState<"address" | "payment">("address");
+  const [step, setStep]           = useState<"address" | "payment">("address");
   const [paymentMode, setPaymentMode] = useState<"PREPAID" | "COD">("PREPAID");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading]     = useState(false);
+  const [error, setError]         = useState<string | null>(null);
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
-  const [couponCode, setCouponCode] = useState("");
+  const [couponCode, setCouponCode]     = useState("");
   const [couponApplying, setCouponApplying] = useState(false);
   const [couponDiscount, setCouponDiscount] = useState(0);
-  const [couponError, setCouponError] = useState<string | null>(null);
-  const [appliedCode, setAppliedCode] = useState<string | null>(null);
+  const [couponError, setCouponError]   = useState<string | null>(null);
+  const [appliedCode, setAppliedCode]   = useState<string | null>(null);
+  const razorpayLoaded = useRef(false);
 
   const [address, setAddress] = useState<AddressForm>({
-    name: "", phone: "", line1: "", line2: "",
-    city: "", state: "Maharashtra", pincode: "",
+    name: "", phone: "", line1: "", line2: "", city: "", state: "Maharashtra", pincode: "",
   });
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem("bs_cart") ?? "[]";
-      setCartItems(JSON.parse(raw));
-    } catch { setCartItems([]); }
-
     function sync() {
-      try {
-        const raw = localStorage.getItem("bs_cart") ?? "[]";
-        setCartItems(JSON.parse(raw));
-      } catch { setCartItems([]); }
+      try { setCartItems(JSON.parse(localStorage.getItem("bs_cart") ?? "[]")); }
+      catch { setCartItems([]); }
     }
+    sync();
     window.addEventListener("cart-updated", sync);
     return () => window.removeEventListener("cart-updated", sync);
   }, []);
 
-  const subtotal = cartItems.reduce((s, i) => s + i.price * i.quantity, 0);
-  const orderTotal = Math.max(0, subtotal - couponDiscount);
+  // Preload Razorpay script
+  useEffect(() => {
+    if (razorpayLoaded.current) return;
+    razorpayLoaded.current = true;
+    const s = document.createElement("script");
+    s.src = "https://checkout.razorpay.com/v1/checkout.js";
+    s.async = true;
+    document.head.appendChild(s);
+  }, []);
+
+  const subtotal    = cartItems.reduce((s, i) => s + i.price * i.quantity, 0);
+  const orderTotal  = Math.max(0, subtotal - couponDiscount);
 
   async function applyCoupon() {
     if (!couponCode.trim()) return;
     setCouponApplying(true);
     setCouponError(null);
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/coupons/apply`, {
+      const res = await fetch(`${API}/coupons/apply`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: couponCode.toUpperCase(), orderTotal: subtotal, storeSlug: params.slug }),
+        body: JSON.stringify({ code: couponCode.toUpperCase(), orderTotal: subtotal, storeSlug: slug }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Invalid coupon");
@@ -90,10 +93,7 @@ export default function CheckoutPage({ params }: { params: { slug: string } }) {
   }
 
   function removeCoupon() {
-    setCouponCode("");
-    setCouponDiscount(0);
-    setAppliedCode(null);
-    setCouponError(null);
+    setCouponCode(""); setCouponDiscount(0); setAppliedCode(null); setCouponError(null);
   }
 
   function handleAddressChange(e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) {
@@ -104,11 +104,11 @@ export default function CheckoutPage({ params }: { params: { slug: string } }) {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/orders`, {
+      const res = await fetch(`${API}/orders`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          storeSlug: params.slug,
+          storeSlug: slug,
           items: cartItems.map((i) => ({ variantId: i.variantId, quantity: i.quantity })),
           address,
           paymentMode,
@@ -118,95 +118,103 @@ export default function CheckoutPage({ params }: { params: { slug: string } }) {
 
       if (!res.ok) {
         const data = await res.json();
-        throw new Error(data.error?.message ?? "Order failed");
+        throw new Error(data.error?.message ?? data.error ?? "Order failed");
       }
 
       const { data } = await res.json();
-      localStorage.removeItem("bs_cart");
-      window.dispatchEvent(new Event("cart-updated"));
-      router.push(`/s/${params.slug}?placed=${data.orderNumber}`);
+
+      // COD — done
+      if (paymentMode === "COD") {
+        localStorage.removeItem("bs_cart");
+        window.dispatchEvent(new Event("cart-updated"));
+        router.push(`/s/${slug}?placed=${data.orderNumber}`);
+        return;
+      }
+
+      // PREPAID — open Razorpay
+      if (!data.razorpayOrderId || !data.razorpayKeyId) {
+        throw new Error("Payment gateway not configured for this store. Please try COD.");
+      }
+
+      const rzp = new window.Razorpay({
+        key:         data.razorpayKeyId,
+        order_id:    data.razorpayOrderId,
+        amount:      Math.round(orderTotal * 100),
+        currency:    "INR",
+        name:        data.storeName ?? "BrandStack",
+        description: `Order ${data.orderNumber}`,
+        prefill: {
+          name:    address.name,
+          contact: `+91${address.phone}`,
+        },
+        theme: { color: "#f59e0b" },
+        handler: () => {
+          localStorage.removeItem("bs_cart");
+          window.dispatchEvent(new Event("cart-updated"));
+          router.push(`/s/${slug}?placed=${data.orderNumber}`);
+        },
+        modal: {
+          ondismiss: () => setLoading(false),
+        },
+      });
+      rzp.open();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
-    } finally {
       setLoading(false);
     }
   }
+
+  const addressFilled =
+    address.name.trim() && address.phone.length === 10 &&
+    address.line1.trim() && address.city.trim() && address.state && address.pincode.length === 6;
 
   return (
     <div className="min-h-screen bg-gray-50">
       <div className="mx-auto max-w-2xl px-4 py-10">
         <h1 className="mb-8 text-2xl font-bold text-gray-900">Checkout</h1>
 
-        {/* Address step */}
+        {/* Address */}
         <div className="rounded-xl bg-white p-6 shadow-sm">
           <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-gray-500">Delivery Address</h2>
           <div className="grid grid-cols-1 gap-4">
-            <input
-              name="name" placeholder="Full name"
-              value={address.name} onChange={handleAddressChange}
-              className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400"
-            />
-            <input
-              name="phone" placeholder="10-digit mobile number" maxLength={10}
-              value={address.phone} onChange={handleAddressChange}
-              className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400"
-            />
-            <input
-              name="line1" placeholder="Address line 1"
-              value={address.line1} onChange={handleAddressChange}
-              className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400"
-            />
-            <input
-              name="line2" placeholder="Apartment, suite, etc. (optional)"
-              value={address.line2} onChange={handleAddressChange}
-              className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400"
-            />
+            <input name="name" placeholder="Full name" value={address.name} onChange={handleAddressChange}
+              className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400" />
+            <input name="phone" placeholder="10-digit mobile number" maxLength={10} value={address.phone}
+              onChange={(e) => setAddress((p) => ({ ...p, phone: e.target.value.replace(/\D/g, "").slice(0, 10) }))}
+              className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400" />
+            <input name="line1" placeholder="Address line 1" value={address.line1} onChange={handleAddressChange}
+              className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400" />
+            <input name="line2" placeholder="Apartment, suite, etc. (optional)" value={address.line2} onChange={handleAddressChange}
+              className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400" />
             <div className="grid grid-cols-2 gap-4">
-              <input
-                name="city" placeholder="City"
-                value={address.city} onChange={handleAddressChange}
-                className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400"
-              />
-              <input
-                name="pincode" placeholder="Pincode" maxLength={6}
-                value={address.pincode} onChange={handleAddressChange}
-                className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400"
-              />
+              <input name="city" placeholder="City" value={address.city} onChange={handleAddressChange}
+                className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400" />
+              <input name="pincode" placeholder="Pincode" maxLength={6}
+                value={address.pincode} onChange={(e) => setAddress((p) => ({ ...p, pincode: e.target.value.replace(/\D/g, "").slice(0, 6) }))}
+                className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400" />
             </div>
-            <select
-              name="state" value={address.state} onChange={handleAddressChange}
-              className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400"
-            >
-              {INDIAN_STATES.map((s) => (
-                <option key={s} value={s}>{s}</option>
-              ))}
+            <select name="state" value={address.state} onChange={handleAddressChange}
+              className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-400">
+              {INDIAN_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           </div>
         </div>
 
-        {/* Payment mode */}
+        {/* Payment */}
         <div className="mt-4 rounded-xl bg-white p-6 shadow-sm">
           <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-gray-500">Payment</h2>
           <div className="flex flex-col gap-3">
-            <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-gray-200 p-3 hover:border-brand-400">
-              <input
-                type="radio" name="payment" value="PREPAID"
-                checked={paymentMode === "PREPAID"}
-                onChange={() => setPaymentMode("PREPAID")}
-                className="accent-brand-500"
-              />
+            <label className={`flex cursor-pointer items-center gap-3 rounded-lg border p-3 transition-colors ${paymentMode === "PREPAID" ? "border-brand-400 bg-brand-50" : "border-gray-200 hover:border-brand-300"}`}>
+              <input type="radio" name="payment" value="PREPAID" checked={paymentMode === "PREPAID"}
+                onChange={() => setPaymentMode("PREPAID")} className="accent-brand-500" />
               <div>
                 <p className="text-sm font-medium text-gray-900">Pay Online</p>
-                <p className="text-xs text-gray-500">UPI, Cards, Net Banking</p>
+                <p className="text-xs text-gray-500">UPI, Cards, Net Banking via Razorpay</p>
               </div>
             </label>
-            <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-gray-200 p-3 hover:border-brand-400">
-              <input
-                type="radio" name="payment" value="COD"
-                checked={paymentMode === "COD"}
-                onChange={() => setPaymentMode("COD")}
-                className="accent-brand-500"
-              />
+            <label className={`flex cursor-pointer items-center gap-3 rounded-lg border p-3 transition-colors ${paymentMode === "COD" ? "border-brand-400 bg-brand-50" : "border-gray-200 hover:border-brand-300"}`}>
+              <input type="radio" name="payment" value="COD" checked={paymentMode === "COD"}
+                onChange={() => setPaymentMode("COD")} className="accent-brand-500" />
               <div>
                 <p className="text-sm font-medium text-gray-900">Cash on Delivery</p>
                 <p className="text-xs text-gray-500">Pay when your order arrives</p>
@@ -220,7 +228,9 @@ export default function CheckoutPage({ params }: { params: { slug: string } }) {
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-500">Coupon Code</h2>
           {appliedCode ? (
             <div className="flex items-center justify-between rounded-lg bg-green-50 border border-green-200 px-4 py-2.5">
-              <span className="text-sm font-mono font-semibold text-green-700">{appliedCode} — ₹{couponDiscount.toLocaleString("en-IN")} off</span>
+              <span className="text-sm font-mono font-semibold text-green-700">
+                {appliedCode} — ₹{couponDiscount.toLocaleString("en-IN")} off
+              </span>
               <button onClick={removeCoupon} className="text-xs text-red-500 hover:text-red-700 ml-3">Remove</button>
             </div>
           ) : (
@@ -253,7 +263,7 @@ export default function CheckoutPage({ params }: { params: { slug: string } }) {
               {cartItems.map((item) => (
                 <div key={item.variantId} className="flex justify-between text-sm">
                   <span className="text-gray-700">{item.title} × {item.quantity}</span>
-                  <span className="font-medium">₹{(item.price * item.quantity).toLocaleString("en-IN")}</span>
+                  <span className="font-medium tabular-nums">₹{(item.price * item.quantity).toLocaleString("en-IN")}</span>
                 </div>
               ))}
               {couponDiscount > 0 && (
@@ -264,7 +274,7 @@ export default function CheckoutPage({ params }: { params: { slug: string } }) {
               )}
               <div className="mt-3 flex justify-between border-t pt-3 text-sm font-semibold">
                 <span>Total</span>
-                <span>₹{orderTotal.toLocaleString("en-IN")}</span>
+                <span className="tabular-nums">₹{orderTotal.toLocaleString("en-IN")}</span>
               </div>
             </div>
           )}
@@ -276,11 +286,18 @@ export default function CheckoutPage({ params }: { params: { slug: string } }) {
 
         <button
           onClick={handlePlaceOrder}
-          disabled={loading || cartItems.length === 0}
-          className="mt-6 w-full rounded-xl bg-brand-600 py-4 text-sm font-semibold text-white shadow-sm hover:bg-brand-700 disabled:opacity-50"
+          disabled={loading || cartItems.length === 0 || !addressFilled}
+          className="mt-6 w-full rounded-xl bg-brand-600 py-4 text-sm font-semibold text-white shadow-sm hover:bg-brand-700 disabled:opacity-50 transition-colors"
         >
-          {loading ? "Placing order…" : paymentMode === "COD" ? `Place Order — ₹${orderTotal.toLocaleString("en-IN")}` : `Proceed to Payment — ₹${orderTotal.toLocaleString("en-IN")}`}
+          {loading
+            ? "Processing…"
+            : paymentMode === "COD"
+            ? `Place Order — ₹${orderTotal.toLocaleString("en-IN")}`
+            : `Pay ₹${orderTotal.toLocaleString("en-IN")} via Razorpay`}
         </button>
+        {!addressFilled && cartItems.length > 0 && (
+          <p className="mt-2 text-center text-xs text-gray-400">Fill in your complete delivery address to continue</p>
+        )}
       </div>
     </div>
   );

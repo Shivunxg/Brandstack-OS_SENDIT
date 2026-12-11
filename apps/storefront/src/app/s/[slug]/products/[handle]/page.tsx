@@ -1,10 +1,24 @@
 import { notFound } from "next/navigation";
-import Image from "next/image";
 import Link from "next/link";
+import type { Metadata } from "next";
 import { getStore, getProduct } from "@/lib/api";
-import { AddToCartButton } from "@/components/AddToCartButton";
+import { ProductClientSection } from "@/components/ProductClientSection";
 
 type Props = { params: Promise<{ slug: string; handle: string }> };
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { slug, handle } = await params;
+  const [store, product] = await Promise.all([getStore(slug), getProduct(slug, handle)]);
+  if (!store || !product) return {};
+  return {
+    title: `${product.title} — ${store.name}`,
+    description: product.description?.replace(/<[^>]+>/g, "").slice(0, 160),
+    openGraph: {
+      title: `${product.title} — ${store.name}`,
+      images: product.images?.[0]?.url ? [product.images[0].url] : [],
+    },
+  };
+}
 
 export default async function ProductPage({ params }: Props) {
   const { slug, handle } = await params;
@@ -16,101 +30,60 @@ export default async function ProductPage({ params }: Props) {
   if (!store || !product) notFound();
 
   const images: Array<{ url: string; alt?: string }> = Array.isArray(product.images) ? product.images : [];
-  const mainImage = images[0];
-  const price = `₹${Number(product.price).toLocaleString("en-IN")}`;
-  const compareAt = product.compareAt ? `₹${Number(product.compareAt).toLocaleString("en-IN")}` : null;
-  const discount = product.compareAt
-    ? Math.round((1 - Number(product.price) / Number(product.compareAt)) * 100)
+  const compareAt = product.compareAt ? Number(product.compareAt) : null;
+  const discount = compareAt && compareAt > Number(product.price)
+    ? Math.round((1 - Number(product.price) / compareAt) * 100)
     : null;
 
-  const defaultVariant = product.variants?.[0];
+  const variants = (product.variants ?? []) as Array<{ id: string; title: string; price: number; stock: number }>;
 
   return (
     <div className="min-h-screen bg-white">
-      {/* Nav */}
-      <header className="border-b px-4 py-4">
-        <div className="mx-auto flex max-w-5xl items-center gap-2">
-          <Link href={`/s/${slug}`} className="text-sm text-gray-500 hover:text-gray-900">
+      <header className="border-b px-4 py-4 sticky top-0 bg-white z-10">
+        <div className="mx-auto flex max-w-5xl items-center justify-between">
+          <Link href={`/s/${slug}`} className="text-sm text-gray-500 hover:text-gray-900 transition-colors">
             ← {store.name}
           </Link>
         </div>
       </header>
 
       <main className="mx-auto max-w-5xl px-4 py-8">
-        <div className="grid gap-8 md:grid-cols-2">
-          {/* Images */}
-          <div>
-            <div className="relative aspect-square overflow-hidden rounded-xl bg-gray-50">
-              {mainImage?.url ? (
-                <Image src={mainImage.url} alt={product.title} fill className="object-cover" />
-              ) : (
-                <div className="flex h-full items-center justify-center text-gray-200">
-                  <svg className="h-20 w-20" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                  </svg>
-                </div>
-              )}
-            </div>
-            {images.length > 1 && (
-              <div className="mt-3 flex gap-2 overflow-x-auto">
-                {images.slice(1).map((img, i) => (
-                  <div key={i} className="relative h-16 w-16 flex-none overflow-hidden rounded-lg border border-gray-100">
-                    <Image src={img.url} alt={img.alt ?? product.title} fill className="object-cover" />
-                  </div>
-                ))}
-              </div>
+        {/* Title + price header above the grid for mobile clarity */}
+        <div className="mb-5">
+          <h1 className="text-2xl font-bold text-gray-900 leading-tight">{product.title}</h1>
+          <div className="mt-2 flex items-baseline gap-3">
+            {compareAt && (
+              <span className="text-base text-gray-400 line-through tabular-nums">
+                ₹{compareAt.toLocaleString("en-IN")}
+              </span>
             )}
-          </div>
-
-          {/* Details */}
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">{product.title}</h1>
-            <div className="mt-3 flex items-baseline gap-2">
-              <span className="text-2xl font-semibold text-brand-600">{price}</span>
-              {compareAt && (
-                <span className="text-base text-gray-400 line-through">{compareAt}</span>
-              )}
-              {discount && (
-                <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-700">
-                  {discount}% off
-                </span>
-              )}
-            </div>
-
-            {product.description && (
-              <div
-                className="mt-4 text-sm text-gray-600 leading-relaxed"
-                dangerouslySetInnerHTML={{ __html: product.description }}
-              />
+            {discount && (
+              <span className="rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-semibold text-green-700">
+                {discount}% off
+              </span>
             )}
-
-            {/* Variants */}
-            {product.variants && product.variants.length > 1 && (
-              <div className="mt-5">
-                <p className="text-sm font-medium text-gray-700">Variants</p>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {product.variants.map((v: { id: string; title: string }) => (
-                    <button
-                      key={v.id}
-                      className="rounded-lg border border-gray-200 px-3 py-1.5 text-sm hover:border-brand-500 hover:text-brand-600"
-                    >
-                      {v.title}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Add to cart — client component for interactivity */}
-            <div className="mt-6">
-              <AddToCartButton
-                variantId={defaultVariant?.id ?? ""}
-                productTitle={product.title}
-                price={Number(product.price)}
-              />
-            </div>
           </div>
         </div>
+
+        {/* Client section: image gallery + variant picker + add to cart */}
+        <ProductClientSection
+          images={images}
+          variants={variants}
+          productTitle={product.title}
+          defaultPrice={Number(product.price)}
+          slug={slug}
+        />
+
+        {/* Description */}
+        {product.description && (
+          <div className="mt-10 border-t pt-8">
+            <h2 className="text-sm font-semibold text-gray-700 mb-3">About this product</h2>
+            <div
+              className="prose prose-sm max-w-none text-gray-600 leading-relaxed"
+              dangerouslySetInnerHTML={{ __html: product.description }}
+            />
+          </div>
+        )}
       </main>
     </div>
   );

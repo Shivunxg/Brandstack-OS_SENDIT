@@ -179,7 +179,31 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
       body: JSON.stringify({ orderId: order.id }),
     }).catch(() => {});
 
-    return reply.code(201).send({ ok: true, data: order });
+    // For PREPAID: create a Razorpay order so the storefront can open the payment modal
+    let razorpayOrderId: string | null = null;
+    let razorpayKeyId: string | null = null;
+    if (body.paymentMode === "PREPAID" && store.razorpayKeyId && store.razorpayKeySecret) {
+      try {
+        const rzRes = await fetch("https://api.razorpay.com/v1/orders", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": "Basic " + Buffer.from(`${store.razorpayKeyId}:${store.razorpayKeySecret}`).toString("base64"),
+          },
+          body: JSON.stringify({ amount: Math.round(Number(total) * 100), currency: "INR", receipt: order.orderNumber }),
+        });
+        const rzData = await rzRes.json();
+        if (rzData.id) {
+          razorpayOrderId = rzData.id;
+          razorpayKeyId = store.razorpayKeyId;
+        }
+      } catch { /* non-fatal — storefront shows error if razorpayOrderId is null */ }
+    }
+
+    return reply.code(201).send({
+      ok: true,
+      data: { ...order, razorpayOrderId, razorpayKeyId, storeName: store.name },
+    });
   });
 
   // POST /orders/manual — seller records an order that came via Instagram DM or WhatsApp
