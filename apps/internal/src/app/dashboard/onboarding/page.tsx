@@ -7,6 +7,7 @@ const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 
 const STEPS = [
   { title: "Your Store",   desc: "Tell us about your brand"              },
+  { title: "KYC",          desc: "GSTIN & PAN for compliance"            },
   { title: "Payments",     desc: "Accept orders with Razorpay"           },
   { title: "Shipping",     desc: "Book couriers via SwiftShip"           },
   { title: "Meta Ads",     desc: "Connect pixel for conversion tracking" },
@@ -44,6 +45,7 @@ export default function OnboardingPage() {
   const [store, setStore] = useState({
     name: "", category: "Fashion & Apparel", tagline: "", whatsappPhone: "",
   });
+  const [kyc, setKyc] = useState({ gstin: "", pan: "" });
   const [pay, setPay] = useState({ razorpayKeyId: "", razorpayKeySecret: "" });
   const [ship, setShip] = useState({ apiKey: "", storeCode: "" });
   const [meta, setMeta] = useState({ pixelId: "", capiToken: "" });
@@ -58,31 +60,40 @@ export default function OnboardingPage() {
   useEffect(() => {
     const token = localStorage.getItem("bs_token");
     if (!token) { router.push("/login"); return; }
-    fetch(`${API}/stores/me`, { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => { if (r.status === 401) router.push("/login"); return r.json(); })
-      .then((d) => {
-        const s = d.data;
-        if (!s) return;
-        setStore((p) => ({
-          ...p,
-          name:          s.name          ?? "",
-          tagline:       s.tagline        ?? "",
-          whatsappPhone: s.whatsappPhone  ?? "",
-          category:      s.category       ?? "Fashion & Apparel",
-        }));
-        setPay((p)  => ({ ...p, razorpayKeyId: s.razorpayKeyId ?? "" }));
-        setShip((p) => ({
-          ...p,
-          storeCode: s.swiftshipConfig?.storeCode ?? "",
-          apiKey:    s.swiftshipConfig?.apiKey    ?? "",
-        }));
-        setMeta((p) => ({ ...p, pixelId: s.metaPixelId ?? "" }));
+    Promise.all([
+      fetch(`${API}/stores/me`,  { headers: { Authorization: `Bearer ${token}` } }),
+      fetch(`${API}/sellers/me`, { headers: { Authorization: `Bearer ${token}` } }),
+    ])
+      .then(async ([sr, sellerRes]) => {
+        if (sr.status === 401) { router.push("/login"); return; }
+        const [sd, sellerD] = await Promise.all([sr.json(), sellerRes.json()]);
+        const s = sd.data;
+        if (s) {
+          setStore((p) => ({
+            ...p,
+            name:          s.name          ?? "",
+            tagline:       s.tagline        ?? "",
+            whatsappPhone: s.whatsappPhone  ?? "",
+            category:      s.category       ?? "Fashion & Apparel",
+          }));
+          setPay((p)  => ({ ...p, razorpayKeyId: s.razorpayKeyId ?? "" }));
+          setShip((p) => ({
+            ...p,
+            storeCode: s.swiftshipConfig?.storeCode ?? "",
+            apiKey:    s.swiftshipConfig?.apiKey    ?? "",
+          }));
+          setMeta((p) => ({ ...p, pixelId: s.metaPixelId ?? "" }));
+        }
+        const sel = sellerD.data;
+        if (sel) {
+          setKyc((p) => ({ ...p, gstin: sel.gstin ?? "", pan: sel.pan ?? "" }));
+        }
 
         // Resume from saved onboarding step
         const saved = localStorage.getItem("bs_onboarding_step");
         if (saved) {
           const n = parseInt(saved, 10);
-          if (!isNaN(n) && n >= 0 && n <= 4) setStep(n);
+          if (!isNaN(n) && n >= 0 && n <= 5) setStep(n);
         }
       })
       .catch(() => {});
@@ -108,6 +119,24 @@ export default function OnboardingPage() {
         if (!res.ok) throw new Error((await res.json()).error ?? "Failed to save");
         toast("Store info saved");
       } else if (step === 1) {
+        // KYC — GSTIN regex: 15-char GST number; PAN regex: 10-char
+        const gst = kyc.gstin.trim().toUpperCase();
+        const pan = kyc.pan.trim().toUpperCase();
+        if (!gst && !pan) { toast("Enter GSTIN or PAN to continue", false); return; }
+        if (gst && !/^\d{2}[A-Z]{5}\d{4}[A-Z]{1}[A-Z\d]{1}Z[A-Z\d]{1}$/.test(gst)) {
+          toast("Invalid GSTIN format", false); return;
+        }
+        if (pan && !/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(pan)) {
+          toast("Invalid PAN format", false); return;
+        }
+        const res = await fetch(`${API}/sellers/me`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ ...(gst && { gstin: gst }), ...(pan && { pan }) }),
+        });
+        if (!res.ok) throw new Error((await res.json()).error ?? "Failed to save");
+        toast("KYC info saved");
+      } else if (step === 2) {
         if (!pay.razorpayKeyId.trim() || !pay.razorpayKeySecret.trim()) {
           toast("Both Razorpay fields are required", false); return;
         }
@@ -118,7 +147,7 @@ export default function OnboardingPage() {
         });
         if (!res.ok) throw new Error((await res.json()).error ?? "Failed to save");
         toast("Razorpay connected");
-      } else if (step === 2) {
+      } else if (step === 3) {
         if (!ship.apiKey.trim() || !ship.storeCode.trim()) {
           toast("Both SwiftShip fields are required", false); return;
         }
@@ -129,7 +158,7 @@ export default function OnboardingPage() {
         });
         if (!res.ok) throw new Error((await res.json()).error ?? "Failed to save");
         toast("SwiftShip connected");
-      } else if (step === 3) {
+      } else if (step === 4) {
         if (!meta.pixelId.trim() || !meta.capiToken.trim()) {
           toast("Both Meta fields are required", false); return;
         }
@@ -158,7 +187,7 @@ export default function OnboardingPage() {
     localStorage.setItem("bs_onboarding_step", String(next));
   }
 
-  const isOptional = step === 1 || step === 2 || step === 3;
+  const isOptional = step === 1 || step === 2 || step === 3 || step === 4;
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -277,8 +306,52 @@ export default function OnboardingPage() {
             </StepShell>
           )}
 
-          {/* Step 1 — Razorpay */}
+          {/* Step 1 — KYC */}
           {step === 1 && (
+            <StepShell
+              title="KYC — Tax details"
+              desc="Required for GST compliance and platform fee invoicing. Only GSTIN and PAN are needed."
+              icon={
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" className="h-5 w-5 text-brand-500">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                  <polyline points="14 2 14 8 20 8"/>
+                  <line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>
+                  <polyline points="10 9 9 9 8 9"/>
+                </svg>
+              }
+            >
+              <div className="space-y-4">
+                <div className="rounded-xl bg-blue-50 border border-blue-200 px-4 py-3 text-xs text-blue-800">
+                  Your GSTIN and PAN are stored securely. They appear on platform fee invoices and are required only once you go live.
+                </div>
+                <div>
+                  <Label>GSTIN <span className="font-normal text-gray-400">(optional)</span></Label>
+                  <input
+                    className={inp("font-mono uppercase")}
+                    placeholder="22AAAAA0000A1Z5"
+                    maxLength={15}
+                    value={kyc.gstin}
+                    onChange={(e) => setKyc((p) => ({ ...p, gstin: e.target.value.toUpperCase().replace(/\s/g, "") }))}
+                  />
+                  <FieldHint>15-character GST Identification Number from your GSTIN certificate.</FieldHint>
+                </div>
+                <div>
+                  <Label>PAN <span className="font-normal text-gray-400">(optional)</span></Label>
+                  <input
+                    className={inp("font-mono uppercase")}
+                    placeholder="AAAAA0000A"
+                    maxLength={10}
+                    value={kyc.pan}
+                    onChange={(e) => setKyc((p) => ({ ...p, pan: e.target.value.toUpperCase().replace(/\s/g, "") }))}
+                  />
+                  <FieldHint>10-character Permanent Account Number (individual or business PAN).</FieldHint>
+                </div>
+              </div>
+            </StepShell>
+          )}
+
+          {/* Step 2 — Razorpay (old step 1) */}
+          {step === 2 && (
             <StepShell
               title="Connect Razorpay"
               desc="Required to accept prepaid payments and verify COD orders."
@@ -321,8 +394,8 @@ export default function OnboardingPage() {
             </StepShell>
           )}
 
-          {/* Step 2 — SwiftShip */}
-          {step === 2 && (
+          {/* Step 3 — SwiftShip */}
+          {step === 3 && (
             <StepShell
               title="Connect SwiftShip"
               desc="Automatically book couriers (Delhivery, Xpressbees, Shadowfax) and generate AWBs."
@@ -363,8 +436,8 @@ export default function OnboardingPage() {
             </StepShell>
           )}
 
-          {/* Step 3 — Meta */}
-          {step === 3 && (
+          {/* Step 4 — Meta */}
+          {step === 4 && (
             <StepShell
               title="Connect Meta pixel"
               desc="Track conversions and power your ad campaigns with accurate purchase data."
@@ -408,8 +481,8 @@ export default function OnboardingPage() {
             </StepShell>
           )}
 
-          {/* Step 4 — Done */}
-          {step === 4 && (
+          {/* Step 5 — Done */}
+          {step === 5 && (
             <div className="p-8 text-center">
               <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-green-100 mb-5">
                 <svg viewBox="0 0 24 24" fill="none" stroke="#16a34a" strokeWidth="2.5" className="h-8 w-8">
@@ -421,7 +494,7 @@ export default function OnboardingPage() {
 
               {/* Setup checklist */}
               <div className="text-left space-y-2 mb-8">
-                {STEPS.slice(0, 4).map((s, i) => {
+                {STEPS.slice(0, 5).map((s, i) => {
                   const done = !skipped.has(i);
                   return (
                     <div key={i} className={`flex items-center gap-3 rounded-xl px-4 py-3 ${done ? "bg-green-50 border border-green-200" : "bg-gray-50 border border-gray-200"}`}>
@@ -478,7 +551,7 @@ export default function OnboardingPage() {
           )}
 
           {/* Nav buttons */}
-          {step < 4 && (
+          {step < 5 && (
             <div className="flex items-center justify-between gap-3 px-8 pb-8 pt-2">
               <button
                 onClick={() => setStep((p) => Math.max(0, p - 1))}
@@ -506,7 +579,7 @@ export default function OnboardingPage() {
                       <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
                     </svg>
                   )}
-                  {step === 3 ? "Connect & Finish" : "Save & Continue"}
+                  {step === 4 ? "Connect & Finish" : "Save & Continue"}
                 </button>
               </div>
             </div>
@@ -514,7 +587,7 @@ export default function OnboardingPage() {
         </div>
 
         {/* Progress label */}
-        {step < 4 && (
+        {step < 5 && (
           <p className="mt-4 text-center text-xs text-gray-400">
             Step {step + 1} of {STEPS.length - 1} · {STEPS[step]?.desc}
           </p>

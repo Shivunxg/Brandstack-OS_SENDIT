@@ -1,6 +1,7 @@
 import { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import axios from "axios";
+import type { WaMessageStatus } from "@brandstack/db";
 
 // WhatsApp Business API layer — via BSP (Gupshup default).
 // Handles transactional messages (order confirm, shipping, NDR rescue)
@@ -292,6 +293,116 @@ export const whatsappRoutes: FastifyPluginAsync = async (fastify) => {
     return reply.code(201).send({ ok: true, data: broadcast });
   });
 
+  // POST /whatsapp/broadcasts/:id/send — dispatch a broadcast to its customer segment
+  fastify.post("/broadcasts/:id/send", { preHandler: [fastify.authenticate] }, async (request, reply) => {
+    const { sellerId } = request.user as { sellerId: string };
+    const { id } = request.params as { id: string };
+
+    const store = await fastify.db.store.findUnique({
+      where: { sellerId },
+      include: { whatsappConfig: true },
+    });
+    if (!store) throw fastify.httpErrors.notFound("Store not found");
+    if (!store.whatsappConfig?.isActive) {
+      return reply.code(400).send({ ok: false, error: "WhatsApp is not configured or inactive" });
+    }
+
+    const broadcast = await fastify.db.whatsappBroadcast.findFirst({
+      where: { id, storeId: store.id },
+    });
+    if (!broadcast) throw fastify.httpErrors.notFound("Broadcast not found");
+    if (broadcast.status === "SENDING" || broadcast.status === "SENT") {
+      return reply.code(400).send({ ok: false, error: `Broadcast is already ${broadcast.status.toLowerCase()}` });
+    }
+
+    // Mark sending immediately so double-clicks are rejected
+    await fastify.db.whatsappBroadcast.update({ where: { id }, data: { status: "SENDING" } });
+
+    // Fetch customers for the segment (max 1 000)
+    const customers = await fastify.db.customer.findMany({
+      where: buildSegmentWhere(broadcast.segment, store.id),
+      select: { id: true, phone: true, name: true },
+      take: 1000,
+    });
+
+    let totalSent = 0;
+    let totalFailed = 0;
+    const recipientRows: {
+      broadcastId: string; customerId: string | null; phone: string;
+      status: WaMessageStatus; sentAt: Date | null;
+    }[] = [];
+
+    for (const customer of customers) {
+      const sent = await dispatchViaGupshup(
+        store.whatsappConfig,
+        customer.phone,
+        broadcast.templateName,
+        { customer_name: customer.name ?? "Customer", store_name: store.name }
+      );
+      if (sent.messageId) {
+        totalSent++;
+        recipientRows.push({ broadcastId: id, customerId: customer.id, phone: customer.phone, status: "SENT" as const, sentAt: new Date() });
+      } else {
+        totalFailed++;
+        recipientRows.push({ broadcastId: id, customerId: customer.id, phone: customer.phone, status: "FAILED" as const, sentAt: null });
+      }
+    }
+
+    await fastify.db.whatsappBroadcastRecipient.createMany({ data: recipientRows, skipDuplicates: true });
+    await fastify.db.whatsappBroadcast.update({
+      where: { id },
+      data: {
+        status:      customers.length > 0 && totalFailed === customers.length ? "FAILED" : "SENT",
+        totalSent,
+        totalFailed,
+        sentAt:      new Date(),
+      },
+    });
+
+    return reply.send({ ok: true, data: { totalSent, totalFailed, total: customers.length } });
+  });
+
+  // POST /whatsapp/send/low-balance — alert seller when wallet is running low
+  fastify.post("/send/low-balance", async (request, reply) => {
+    const { sellerId, balance } = request.body as { sellerId: string; balance: number };
+
+    const store = await fastify.db.store.findUnique({
+      where: { sellerId },
+      include: {
+        whatsappConfig: true,
+        seller: { select: { phone: true, name: true } },
+      },
+    });
+    if (!store?.seller?.phone) return reply.send({ ok: true, data: { skipped: true } });
+
+    const wallet = await fastify.db.sellerWallet.findUnique({ where: { sellerId } });
+    if (!wallet) return reply.send({ ok: true, data: { skipped: true } });
+
+    // Rate-limit: one alert per 24 h
+    if (wallet.lowBalanceAlertSentAt) {
+      const hoursSince = (Date.now() - wallet.lowBalanceAlertSentAt.getTime()) / 3_600_000;
+      if (hoursSince < 24) return reply.send({ ok: true, data: { skipped: true, reason: "alerted within 24h" } });
+    }
+
+    await fastify.db.sellerWallet.update({
+      where: { id: wallet.id },
+      data: { lowBalanceAlertSentAt: new Date() },
+    });
+
+    const sellerPhone = `+91${store.seller.phone.replace(/\D/g, "").slice(-10)}`;
+    const dashboardUrl = `${process.env.STOREFRONT_URL ?? "https://brandstack.in"}/dashboard/billing`;
+
+    if (store.whatsappConfig?.isActive) {
+      await dispatchViaGupshup(store.whatsappConfig, sellerPhone, "low_balance_alert", {
+        seller_name:  store.seller.name ?? "there",
+        balance:      `₹${Number(balance).toFixed(0)}`,
+        topup_url:    dashboardUrl,
+      });
+    }
+
+    return reply.send({ ok: true });
+  });
+
   fastify.get("/messages", {
     preHandler: [fastify.authenticate],
   }, async (request) => {
@@ -394,6 +505,13 @@ function formatShipmentStatus(status: string): string {
     NDR:               "delivery attempted",
   };
   return labels[status] ?? status.toLowerCase().replace(/_/g, " ");
+}
+
+function buildSegmentWhere(segment: string, storeId: string) {
+  if (segment === "COD_ONLY")     return { storeId, orders: { some: { paymentMode: "COD"     as const } } };
+  if (segment === "PREPAID_ONLY") return { storeId, orders: { some: { paymentMode: "PREPAID" as const } } };
+  if (segment === "RTO_RISK")     return { storeId, rtoCount: { gt: 0 } };
+  return { storeId };
 }
 
 type CartRecoveryBody = {

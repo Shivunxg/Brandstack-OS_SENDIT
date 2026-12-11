@@ -63,7 +63,7 @@ export default function LoginPage() {
       const json = await res.json();
       if (!res.ok) { setError(json.error ?? "Invalid or expired OTP."); return; }
       storeSession(json.data.token, json.data.refreshToken, json.data.seller);
-      router.replace(json.data.seller?.hasStore ? "/dashboard" : "/onboarding");
+      router.replace(json.data.seller?.hasStore ? "/dashboard" : "/dashboard/onboarding");
     } catch { setError("Network error. Check your connection."); }
     finally { setLoading(false); }
   }
@@ -84,7 +84,7 @@ export default function LoginPage() {
       if (!res.ok) { setError(json.error ?? "Authentication failed."); return; }
       storeSession(json.data.token, json.data.refreshToken, json.data.seller ?? json.data.user);
       const hasStore = json.data.seller?.hasStore ?? !!json.data.user?.id;
-      router.replace(hasStore ? "/dashboard" : "/onboarding");
+      router.replace(hasStore ? "/dashboard" : "/dashboard/onboarding");
     } catch { setError("Network error. Check your connection."); }
     finally { setLoading(false); }
   }
