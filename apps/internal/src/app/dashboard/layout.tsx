@@ -68,7 +68,7 @@ const NAV_ACCOUNT = [
   },
 ];
 
-type SellerInfo = { name: string; storeName?: string; plan?: string; initials?: string };
+type SellerInfo = { name: string; storeName?: string; storeSlug?: string; plan?: string; initials?: string };
 
 const planLabel: Record<string, string> = {
   GROWTH: "Growth",
@@ -128,10 +128,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       if (cached) {
         const s = JSON.parse(cached);
         const name      = s.name ?? "";
-        const storeName = s.storeName ?? s.store?.name ?? "";
-        const plan      = s.plan ?? "";
-        const initials  = name.split(" ").map((w: string) => w[0]).join("").slice(0, 2).toUpperCase() || "BS";
-        setSeller({ name, storeName, plan, initials });
+        const storeName  = s.storeName ?? s.store?.name ?? "";
+        const storeSlug  = s.storeSlug ?? s.store?.slug ?? "";
+        const plan       = s.plan ?? "";
+        const initials   = name.split(" ").map((w: string) => w[0]).join("").slice(0, 2).toUpperCase() || "BS";
+        setSeller({ name, storeName, storeSlug, plan, initials });
       }
     } catch {}
   }, [router]);
@@ -175,6 +176,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 <p className="text-xs text-gray-400 mt-0.5">
                   {planLabel[seller.plan] ?? seller.plan}
                 </p>
+              )}
+              {seller?.storeSlug && (
+                <a
+                  href={`${process.env.NEXT_PUBLIC_STOREFRONT_URL ?? ""}/s/${seller.storeSlug}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[10px] text-brand-500 hover:text-brand-700 mt-1 transition-colors"
+                >
+                  View store
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-2.5 w-2.5"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                </a>
               )}
             </div>
           </div>
