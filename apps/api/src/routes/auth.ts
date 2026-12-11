@@ -113,7 +113,7 @@ export const authRoutes: FastifyPluginAsync = async (fastify) => {
       if (error.message.includes("already")) {
         return reply.code(409).send({ ok: false, error: "Email already registered." });
       }
-      return reply.code(502).send({ ok: false, error: "Could not create account.", debug: error.message });
+      return reply.code(502).send({ ok: false, error: "Could not create account." });
     }
 
     // Create seller record
