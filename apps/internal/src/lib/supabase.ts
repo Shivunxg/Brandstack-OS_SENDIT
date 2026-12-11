@@ -11,6 +11,9 @@ export async function getToken(): Promise<string | null> {
 }
 
 export async function signOut() {
-  await supabase.auth.signOut();
+  await supabase.auth.signOut().catch(() => {});
   localStorage.removeItem("bs_token");
+  localStorage.removeItem("bs_refresh");
+  localStorage.removeItem("bs_seller");
+  document.cookie = "bs_token=; path=/; max-age=0";
 }

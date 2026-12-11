@@ -89,6 +89,7 @@ export default function DashboardPage() {
             localStorage.removeItem("bs_token");
             localStorage.removeItem("bs_refresh");
             localStorage.removeItem("bs_seller");
+            document.cookie = "bs_token=; path=/; max-age=0";
             router.replace("/login");
           }
           return r.json();
