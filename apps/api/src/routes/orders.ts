@@ -192,7 +192,7 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
           },
           body: JSON.stringify({ amount: Math.round(Number(total) * 100), currency: "INR", receipt: order.orderNumber }),
         });
-        const rzData = await rzRes.json();
+        const rzData = await rzRes.json() as { id?: string };
         if (rzData.id) {
           razorpayOrderId = rzData.id;
           razorpayKeyId = store.razorpayKeyId;
