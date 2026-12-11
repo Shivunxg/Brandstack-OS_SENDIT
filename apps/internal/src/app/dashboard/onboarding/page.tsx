@@ -65,7 +65,13 @@ export default function OnboardingPage() {
       fetch(`${API}/sellers/me`, { headers: { Authorization: `Bearer ${token}` } }),
     ])
       .then(async ([sr, sellerRes]) => {
-        if (sr.status === 401) { router.push("/login"); return; }
+        if (sr.status === 401) {
+          localStorage.removeItem("bs_token");
+          localStorage.removeItem("bs_refresh");
+          localStorage.removeItem("bs_seller");
+          router.replace("/login");
+          return;
+        }
         const [sd, sellerD] = await Promise.all([sr.json(), sellerRes.json()]);
         const s = sd.data;
         if (s) {

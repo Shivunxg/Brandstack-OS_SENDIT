@@ -1,7 +1,6 @@
 "use client";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { supabase } from "@/lib/supabase";
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 
@@ -26,11 +25,13 @@ export default function LoginPage() {
   const [loading, setLoading]   = useState(false);
   const [error, setError]       = useState("");
 
-  // Bounce to dashboard if already authenticated
+  // Bounce to dashboard if already authenticated (token exists and not expired)
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session) router.replace("/dashboard");
-    });
+    const token = localStorage.getItem("bs_token");
+    if (!token) return;
+    fetch(`${API}/auth/me`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => { if (r.ok) router.replace("/dashboard"); })
+      .catch(() => {});
   }, [router]);
 
   // ── Phone OTP ────────────────────────────────────────────────

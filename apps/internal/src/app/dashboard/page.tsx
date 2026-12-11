@@ -84,7 +84,15 @@ export default function DashboardPage() {
     if (!token) { router.push("/login"); return; }
     Promise.all([
       fetch(`${API}/orders?limit=200`, { headers: { Authorization: `Bearer ${token}` } })
-        .then((r) => { if (r.status === 401) { router.push("/login"); } return r.json(); })
+        .then((r) => {
+          if (r.status === 401) {
+            localStorage.removeItem("bs_token");
+            localStorage.removeItem("bs_refresh");
+            localStorage.removeItem("bs_seller");
+            router.replace("/login");
+          }
+          return r.json();
+        })
         .then((d) => setOrders(d.data?.orders ?? []))
         .catch(() => toast("Failed to load orders", false)),
       fetch(`${API}/ads/campaigns`, { headers: { Authorization: `Bearer ${token}` } })
