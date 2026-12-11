@@ -111,8 +111,7 @@ export default function DashboardPage() {
         .then((d) => {
           const s = d.data;
           setStoreName(s?.name ?? "");
-          const done = !!localStorage.getItem("bs_onboarding_done");
-          if (!done && (!s?.razorpayKeyId || !s?.swiftshipConfig?.storeCode)) {
+          if (!s?.razorpayKeyId || !s?.swiftshipStoreCode) {
             setSetupIncomplete(true);
           }
         })

@@ -86,8 +86,8 @@ export default function OnboardingPage() {
           setPay((p)  => ({ ...p, razorpayKeyId: s.razorpayKeyId ?? "" }));
           setShip((p) => ({
             ...p,
-            storeCode: s.swiftshipConfig?.storeCode ?? "",
-            apiKey:    s.swiftshipConfig?.apiKey    ?? "",
+            storeCode: s.swiftshipStoreCode ?? "",
+            apiKey:    s.swiftshipApiKey    ?? "",
           }));
           setMeta((p) => ({ ...p, pixelId: s.metaPixelId ?? "" }));
         }
@@ -158,10 +158,10 @@ export default function OnboardingPage() {
         if (!ship.apiKey.trim() || !ship.storeCode.trim()) {
           toast("Both SwiftShip fields are required", false); return;
         }
-        const res = await fetch(`${API}/stores/me`, {
-          method: "PATCH",
+        const res = await fetch(`${API}/stores/me/swiftship`, {
+          method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ swiftshipConfig: { apiKey: ship.apiKey.trim(), storeCode: ship.storeCode.trim() } }),
+          body: JSON.stringify({ apiKey: ship.apiKey.trim(), storeCode: ship.storeCode.trim() }),
         });
         if (!res.ok) throw new Error((await res.json()).error ?? "Failed to save");
         toast("SwiftShip connected");
@@ -180,6 +180,7 @@ export default function OnboardingPage() {
       const next = step + 1;
       setStep(next);
       localStorage.setItem("bs_onboarding_step", String(next));
+      if (next >= 5) localStorage.setItem("bs_onboarding_done", "1");
     } catch (e) {
       toast((e as Error).message, false);
     } finally {
