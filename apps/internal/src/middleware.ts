@@ -31,6 +31,7 @@ export function middleware(request: NextRequest) {
   const token = request.cookies.get("bs_token")?.value;
   const isPublic =
     pathname.startsWith("/login") ||
+    pathname.startsWith("/auth/") ||
     pathname.startsWith("/onboarding") ||
     pathname.startsWith("/_next") ||
     pathname === "/";
