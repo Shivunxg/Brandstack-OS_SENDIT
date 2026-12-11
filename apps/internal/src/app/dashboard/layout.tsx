@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { supabase, signOut } from "@/lib/supabase";
+import { signOut } from "@/lib/supabase";
 
 const NAV = [
   {
@@ -122,19 +122,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [checking, setChecking] = useState(true);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      if (!data.session) {
-        router.replace("/login");
-      } else {
-        setChecking(false);
-      }
-    });
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!session) { router.replace("/login"); return; }
-      localStorage.setItem("bs_token", session.access_token);
-      localStorage.setItem("bs_refresh", session.refresh_token ?? "");
-    });
+    const token = localStorage.getItem("bs_token");
+    if (!token) {
+      router.replace("/login");
+      return;
+    }
+    setChecking(false);
 
     try {
       const cached = localStorage.getItem("bs_seller");
@@ -147,8 +140,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         setSeller({ name, storeName, plan, initials });
       }
     } catch {}
-
-    return () => subscription.unsubscribe();
   }, [router]);
 
   async function handleSignOut() {
