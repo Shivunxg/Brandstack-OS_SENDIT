@@ -32,6 +32,7 @@ model Seller {
 
   store       Store?
   sessions    SellerSession[]
+  wallet      SellerWallet?
 
   @@map("sellers")
 }
@@ -274,7 +275,8 @@ model Customer {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  orders Order[]
+  orders              Order[]
+  broadcastRecipients WhatsappBroadcastRecipient[]
 
   @@unique([storeId, phone])
   @@map("customers")
@@ -574,6 +576,7 @@ model AdCampaign {
 
   adSets         AdSet[]
   adSpendInvoice AdSpendInvoice?
+  broadcasts     WhatsappBroadcast[]
 
   @@map("ad_campaigns")
 }
@@ -668,12 +671,34 @@ model WhatsappBroadcast {
   totalSent    Int       @default(0)
   totalFailed  Int       @default(0)
 
-  messages  WhatsappMessage[]
+  // Link to ad campaign for order attribution
+  adCampaignId String?
+  adCampaign   AdCampaign? @relation(fields: [adCampaignId], references: [id])
+
+  messages   WhatsappMessage[]
+  recipients WhatsappBroadcastRecipient[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@map("whatsapp_broadcasts")
+}
+
+model WhatsappBroadcastRecipient {
+  id          String            @id @default(cuid())
+  broadcastId String
+  broadcast   WhatsappBroadcast @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+
+  customerId String?
+  customer   Customer? @relation(fields: [customerId], references: [id])
+  phone      String    // E.164 e.g. +919876543210
+
+  status WaMessageStatus @default(QUEUED)
+  sentAt DateTime?
+
+  @@index([phone])
+  @@index([broadcastId])
+  @@map("whatsapp_broadcast_recipients")
 }
 
 enum BroadcastStatus {
@@ -797,6 +822,59 @@ enum WaMessageStatus {
   DELIVERED
   READ
   FAILED
+}
+
+// ─────────────────────────────────────────────────────────────
+// SELLER WALLET
+// ─────────────────────────────────────────────────────────────
+
+enum WalletTxType {
+  TOPUP
+  PLATFORM_FEE
+  SUBSCRIPTION
+  AD_SPEND
+  REFUND
+  ADJUSTMENT
+}
+
+model SellerWallet {
+  id       String @id @default(cuid())
+  sellerId String @unique
+  seller   Seller @relation(fields: [sellerId], references: [id])
+
+  balance               Decimal   @default(0) @db.Decimal(12, 2)
+  graceUntil            DateTime?
+  lowBalanceAlertSentAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  transactions WalletTransaction[]
+
+  @@map("seller_wallets")
+}
+
+model WalletTransaction {
+  id       String       @id @default(cuid())
+  walletId String
+  wallet   SellerWallet @relation(fields: [walletId], references: [id])
+
+  type         WalletTxType
+  amount       Decimal @db.Decimal(12, 2) // positive = credit, negative = debit
+  balanceAfter Decimal @db.Decimal(12, 2)
+
+  description String?
+  refType     String? // "platform_fee" | "topup" | "subscription"
+  refId       String?
+
+  razorpayOrderId   String?
+  razorpayPaymentId String?
+
+  createdAt DateTime @default(now())
+
+  @@index([walletId])
+  @@index([razorpayOrderId])
+  @@map("wallet_transactions")
 }
 
 // ─────────────────────────────────────────────────────────────

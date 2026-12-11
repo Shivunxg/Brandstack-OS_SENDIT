@@ -3,6 +3,7 @@ import axios from "axios";
 import crypto from "crypto";
 import { triggerDeliveryActions, triggerNdrOpsAlert } from "../lib/orderLifecycle.js";
 import { buildMetaCampaignConfig, META_GRAPH } from "../lib/metaCampaign.js";
+import { autoLinkCampaign } from "../lib/campaignAttribution.js";
 
 // Incoming webhooks from payment gateways and Meta
 export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
@@ -40,6 +41,25 @@ export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ orderId: order.id }),
         }).catch(() => {});
+      }
+
+      // ── Wallet top-up ──
+      const walletTx = await fastify.db.walletTransaction.findFirst({
+        where: { razorpayOrderId, razorpayPaymentId: null, type: "TOPUP" },
+        select: { id: true, walletId: true, amount: true, wallet: { select: { id: true, balance: true } } },
+      });
+      if (walletTx) {
+        const newBalance = (Number(walletTx.wallet.balance) + Number(walletTx.amount)).toFixed(2);
+        await fastify.db.$transaction([
+          fastify.db.walletTransaction.update({
+            where: { id: walletTx.id },
+            data: { razorpayPaymentId: paymentId, balanceAfter: newBalance },
+          }),
+          fastify.db.sellerWallet.update({
+            where: { id: walletTx.walletId },
+            data: { balance: newBalance, graceUntil: Number(newBalance) > 0 ? null : undefined },
+          }),
+        ]);
       }
 
       // ── Ad spend invoice payment → activate campaign on Meta ──
@@ -153,7 +173,7 @@ export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
       const orderTotal  = data.codAmount ?? data.cod_amount ?? data.orderAmount ?? data.shipment_value ?? 0;
       const paymentMode = (data.paymentMethod ?? data.payment_mode) === "PREPAID" ? "PREPAID" : "COD";
 
-      await fastify.db.order.upsert({
+      const upsertedOrder = await fastify.db.order.upsert({
         where: { storeId_orderNumber: { storeId: store.id, orderNumber: orderNum } },
         create: {
           storeId:         store.id,
@@ -183,6 +203,14 @@ export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
         },
         update: { status: "CONFIRMED" },
       });
+
+      // Auto-attribute to campaign if not already set
+      if (!upsertedOrder.adCampaignId) {
+        await autoLinkCampaign(
+          fastify.db, store.id, upsertedOrder.id,
+          upsertedOrder.utmCampaign, `+91${phone}`
+        );
+      }
     }
 
     // ── shipment.created: AWB assigned, parcel manifested ────────────────────

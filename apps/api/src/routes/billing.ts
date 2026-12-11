@@ -121,6 +121,143 @@ export const billingRoutes: FastifyPluginAsync = async (fastify) => {
     });
   });
 
+  // GET /billing/wallet — wallet balance + recent transactions
+  fastify.get("/wallet", { preHandler: [fastify.authenticate] }, async (request) => {
+    const { sellerId } = request.user as { sellerId: string };
+
+    const wallet = await fastify.db.sellerWallet.findUnique({
+      where: { sellerId },
+      include: {
+        transactions: {
+          orderBy: { createdAt: "desc" },
+          take: 20,
+        },
+      },
+    });
+
+    return {
+      ok: true,
+      data: {
+        balance:               wallet ? Number(wallet.balance) : 0,
+        graceUntil:            wallet?.graceUntil ?? null,
+        transactions:          wallet?.transactions ?? [],
+      },
+    };
+  });
+
+  // POST /billing/wallet/topup — initiate a Razorpay top-up order
+  fastify.post("/wallet/topup", { preHandler: [fastify.authenticate] }, async (request, reply) => {
+    const { sellerId } = request.user as { sellerId: string };
+    const { amount: rawAmount } = request.body as { amount?: number };
+    const amount = Number(rawAmount);
+    if (!amount || amount < 100) {
+      return reply.code(400).send({ ok: false, error: "Minimum top-up is ₹100" });
+    }
+
+    const KEY_ID     = process.env.RAZORPAY_KEY_ID ?? "";
+    const KEY_SECRET = process.env.RAZORPAY_KEY_SECRET ?? "";
+    const paise      = Math.round(amount * 100);
+
+    const rzRes = await fetch("https://api.razorpay.com/v1/orders", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": "Basic " + Buffer.from(`${KEY_ID}:${KEY_SECRET}`).toString("base64"),
+      },
+      body: JSON.stringify({
+        amount: paise,
+        currency: "INR",
+        receipt: `wallet_${sellerId.slice(0, 8)}_${Date.now()}`,
+        notes: { type: "wallet_topup", sellerId },
+      }),
+    });
+    const rzData = await rzRes.json() as { id?: string; error?: { description: string } };
+    if (!rzRes.ok || !rzData.id) {
+      fastify.log.error({ rzData }, "Razorpay wallet order creation failed");
+      throw fastify.httpErrors.badGateway("Payment gateway error. Please try again.");
+    }
+
+    // Get or create wallet, then create a pending WalletTransaction
+    const wallet = await fastify.db.sellerWallet.upsert({
+      where: { sellerId },
+      create: { sellerId, balance: "0.00" },
+      update: {},
+    });
+
+    const tx = await fastify.db.walletTransaction.create({
+      data: {
+        walletId:        wallet.id,
+        type:            "TOPUP",
+        amount:          amount.toFixed(2),
+        balanceAfter:    "0.00", // set after payment confirmed
+        description:     `Wallet top-up ₹${amount}`,
+        refType:         "topup",
+        razorpayOrderId: rzData.id,
+      },
+    });
+
+    return reply.send({
+      ok: true,
+      data: {
+        razorpayOrderId: rzData.id,
+        razorpayKeyId:   KEY_ID,
+        amount:          paise,
+        txId:            tx.id,
+      },
+    });
+  });
+
+  // POST /billing/wallet/topup/verify — HMAC verify + credit wallet
+  fastify.post("/wallet/topup/verify", { preHandler: [fastify.authenticate] }, async (request, reply) => {
+    const { sellerId } = request.user as { sellerId: string };
+    const {
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
+      txId,
+    } = request.body as {
+      razorpay_order_id: string;
+      razorpay_payment_id: string;
+      razorpay_signature: string;
+      txId: string;
+    };
+
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature || !txId) {
+      return reply.code(400).send({ ok: false, error: "Missing payment fields" });
+    }
+
+    const KEY_SECRET = process.env.RAZORPAY_KEY_SECRET ?? "";
+    const expectedSig = createHmac("sha256", KEY_SECRET)
+      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+      .digest("hex");
+    if (expectedSig !== razorpay_signature) {
+      return reply.code(400).send({ ok: false, error: "Payment verification failed" });
+    }
+
+    const tx = await fastify.db.walletTransaction.findFirst({
+      where: { id: txId, wallet: { sellerId }, razorpayOrderId: razorpay_order_id, razorpayPaymentId: null },
+      include: { wallet: true },
+    });
+    if (!tx) return reply.send({ ok: true, data: { alreadyCredited: true } });
+
+    const newBalance = (Number(tx.wallet.balance) + Number(tx.amount)).toFixed(2);
+    await fastify.db.$transaction([
+      fastify.db.walletTransaction.update({
+        where: { id: tx.id },
+        data: { razorpayPaymentId: razorpay_payment_id, balanceAfter: newBalance },
+      }),
+      fastify.db.sellerWallet.update({
+        where: { id: tx.walletId },
+        data: {
+          balance: newBalance,
+          graceUntil: Number(newBalance) > 0 ? null : undefined,
+        },
+      }),
+    ]);
+
+    return reply.send({ ok: true, data: { balance: Number(newBalance) } });
+  });
+
   // POST /billing/invoices/:id/verify — verify Razorpay signature, mark PAID, activate campaign
   fastify.post("/invoices/:id/verify", { preHandler: [fastify.authenticate] }, async (request, reply) => {
     const { sellerId } = request.user as { sellerId: string };

@@ -40,6 +40,7 @@ export default function BroadcastsPage() {
   const [broadcasts, setBroadcasts] = useState<Broadcast[]>([]);
   const [loading, setLoading]       = useState(true);
   const [showNew, setShowNew]       = useState(false);
+  const [sending, setSending]       = useState<string | null>(null);
   const [toast, setToast]           = useState<{ ok: boolean; text: string } | null>(null);
 
   // New broadcast form
@@ -65,6 +66,27 @@ export default function BroadcastsPage() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  async function sendBroadcast(id: string) {
+    const token = localStorage.getItem("bs_token");
+    if (!token) return;
+    setSending(id);
+    try {
+      const res = await fetch(`${API}/whatsapp/broadcasts/${id}/send`, {
+        method:  "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const json = await res.json() as { ok?: boolean; data?: { totalSent: number; totalFailed: number; total: number }; error?: string };
+      if (!res.ok || !json.ok) throw new Error(json.error ?? "Send failed");
+      const { totalSent, total } = json.data!;
+      showToast(true, `Sent to ${totalSent} of ${total} customers`);
+      load();
+    } catch (err) {
+      showToast(false, (err as Error).message);
+    } finally {
+      setSending(null);
+    }
+  }
 
   async function createBroadcast(e: React.FormEvent) {
     e.preventDefault();
@@ -160,7 +182,7 @@ export default function BroadcastsPage() {
               <table className="w-full text-sm min-w-[640px]">
                 <thead className="border-b border-gray-100 bg-gray-50">
                   <tr>
-                    {["Campaign", "Template", "Segment", "Status", "Sent / Failed", "Scheduled"].map((h) => (
+                    {["Campaign", "Template", "Segment", "Status", "Sent / Failed", "Scheduled", "Action"].map((h) => (
                       <th key={h} className="px-5 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">{h}</th>
                     ))}
                   </tr>
@@ -187,6 +209,28 @@ export default function BroadcastsPage() {
                         <span className={b.totalFailed > 0 ? "text-red-500 font-semibold" : "text-gray-400"}>{b.totalFailed}</span>
                       </td>
                       <td className="px-5 py-3.5 text-xs text-gray-500 tabular-nums">{fmtDate(b.scheduledAt)}</td>
+                      <td className="px-5 py-3.5">
+                        {(b.status === "DRAFT" || b.status === "SCHEDULED") ? (
+                          <button
+                            disabled={sending === b.id}
+                            onClick={() => sendBroadcast(b.id)}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-green-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-green-700 disabled:opacity-60 transition-colors"
+                          >
+                            {sending === b.id ? (
+                              <svg className="h-3 w-3 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                                <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
+                              </svg>
+                            ) : (
+                              <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                                <path d="m22 2-7 20-4-9-9-4 20-7z"/>
+                              </svg>
+                            )}
+                            {sending === b.id ? "Sending…" : "Send Now"}
+                          </button>
+                        ) : (
+                          <span className="text-xs text-gray-400">—</span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

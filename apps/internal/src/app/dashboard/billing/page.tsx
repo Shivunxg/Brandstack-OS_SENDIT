@@ -23,6 +23,22 @@ type Summary = {
   paidAmount: number; paidCount: number;
 };
 
+type WalletTx = {
+  id: string;
+  type: string;
+  amount: number;
+  balanceAfter: number;
+  description: string | null;
+  createdAt: string;
+  razorpayPaymentId: string | null;
+};
+
+type WalletData = {
+  balance: number;
+  graceUntil: string | null;
+  transactions: WalletTx[];
+};
+
 type PlanKey = "GROWTH" | "SCALE" | "SAAS";
 
 const PLANS: { key: PlanKey; name: string; price: string; priceNote: string; fee: string; feeNote: string; highlight?: boolean }[] = [
@@ -71,12 +87,18 @@ function fmtDec(n: number) {
   return "₹" + Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+const TOPUP_PRESETS = [500, 1000, 2000, 5000];
+
 export default function BillingPage() {
   const [invoices, setInvoices]   = useState<Invoice[]>([]);
   const [summary, setSummary]     = useState<Summary | null>(null);
+  const [wallet, setWallet]       = useState<WalletData | null>(null);
   const [storePlan, setStorePlan] = useState<PlanKey>("GROWTH");
   const [loading, setLoading]     = useState(true);
   const [paying, setPaying]       = useState<string | null>(null);
+  const [topping, setTopping]     = useState(false);
+  const [topupAmt, setTopupAmt]   = useState<number | "">(1000);
+  const [showTopup, setShowTopup] = useState(false);
   const [toasts, setToasts]       = useState<Toast[]>([]);
 
   const toast = useCallback((msg: string, ok = true) => {
@@ -94,10 +116,12 @@ export default function BillingPage() {
       fetch(`${API}/billing/invoices`, auth).then((r) => r.json()),
       fetch(`${API}/billing/summary`, auth).then((r) => r.json()),
       fetch(`${API}/stores/me`, auth).then((r) => r.json()),
+      fetch(`${API}/billing/wallet`, auth).then((r) => r.json()),
     ])
-      .then(([inv, sum, store]) => {
+      .then(([inv, sum, store, wal]) => {
         setInvoices(inv.data?.invoices ?? []);
         setSummary(sum.data ?? null);
+        setWallet(wal.data ?? null);
         const p = store.data?.plan as string | undefined;
         if (p === "GROWTH" || p === "SCALE" || p === "SAAS") setStorePlan(p);
       })
@@ -162,6 +186,56 @@ export default function BillingPage() {
     }
   }
 
+  async function topupWallet() {
+    const amount = Number(topupAmt);
+    if (!amount || amount < 100) { toast("Minimum top-up is ₹100", false); return; }
+    const token = localStorage.getItem("bs_token");
+    if (!token) return;
+    setTopping(true);
+    try {
+      const res = await fetch(`${API}/billing/wallet/topup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ amount }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error ?? "Failed to initiate top-up");
+      const { razorpayOrderId, razorpayKeyId, amount: paise, txId } = data.data;
+      const opts: RazorpayOptions = {
+        key:         razorpayKeyId,
+        amount:      paise,
+        currency:    "INR",
+        order_id:    razorpayOrderId,
+        name:        "BrandStack",
+        description: `Wallet top-up ₹${amount}`,
+        theme:       { color: "#f59e0b" },
+        modal:       { ondismiss: () => setTopping(false) },
+        handler: async (rzRes) => {
+          try {
+            const vRes = await fetch(`${API}/billing/wallet/topup/verify`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+              body: JSON.stringify({ ...rzRes, txId }),
+            });
+            const vData = await vRes.json();
+            if (!vRes.ok || !vData.ok) throw new Error(vData.error ?? "Verification failed");
+            toast(`₹${amount} added to wallet!`, true);
+            setShowTopup(false);
+            load();
+          } catch (e) {
+            toast((e as Error).message, false);
+          } finally {
+            setTopping(false);
+          }
+        },
+      };
+      new (window.Razorpay as unknown as RazorpayCtor)(opts).open();
+    } catch (e) {
+      toast((e as Error).message, false);
+      setTopping(false);
+    }
+  }
+
   const pendingInvoices = invoices.filter((i) => i.status === "PENDING");
   const pendingTotal    = pendingInvoices.reduce((s, i) => s + Number(i.totalCharged), 0);
 
@@ -182,6 +256,154 @@ export default function BillingPage() {
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Billing</h1>
           <p className="text-sm text-gray-500 mt-0.5">Ad campaign invoices and payment history</p>
+        </div>
+
+        {/* Wallet */}
+        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+          <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
+            <div>
+              <h2 className="text-sm font-semibold text-gray-900">Platform Wallet</h2>
+              <p className="text-xs text-gray-500 mt-0.5">Prepaid balance auto-deducted on each delivered order</p>
+            </div>
+            <button
+              onClick={() => setShowTopup((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-600 transition-colors"
+            >
+              <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+              </svg>
+              Add Money
+            </button>
+          </div>
+
+          <div className="px-6 py-5">
+            {/* Balance row */}
+            <div className="flex items-end gap-4 mb-5">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-1">Available Balance</p>
+                {loading ? (
+                  <div className="h-10 w-32 bg-gray-200 rounded-lg animate-pulse" />
+                ) : (
+                  <p className={`text-4xl font-extrabold tabular-nums ${
+                    (wallet?.balance ?? 0) < 0   ? "text-red-600" :
+                    (wallet?.balance ?? 0) < 500 ? "text-amber-600" :
+                    "text-gray-900"
+                  }`}>
+                    {fmtDec(wallet?.balance ?? 0)}
+                  </p>
+                )}
+              </div>
+              {!loading && wallet?.graceUntil && (
+                <div className="mb-1 flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-3 py-1 text-xs font-medium text-red-700">
+                  <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+                  </svg>
+                  Grace until {new Date(wallet.graceUntil).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+                </div>
+              )}
+              {!loading && !wallet?.graceUntil && (wallet?.balance ?? 0) < 500 && (wallet?.balance ?? 0) >= 0 && (
+                <div className="mb-1 flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-medium text-amber-700">
+                  <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+                    <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+                  </svg>
+                  Low balance — add money to avoid disruption
+                </div>
+              )}
+            </div>
+
+            {/* Top-up panel */}
+            {showTopup && (
+              <div className="mb-5 rounded-xl border border-gray-200 bg-gray-50 p-4">
+                <p className="text-xs font-semibold text-gray-700 mb-3">Select amount to add</p>
+                <div className="flex flex-wrap gap-2 mb-3">
+                  {TOPUP_PRESETS.map((p) => (
+                    <button
+                      key={p}
+                      onClick={() => setTopupAmt(p)}
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        topupAmt === p
+                          ? "border-brand-500 bg-brand-50 text-brand-700"
+                          : "border-gray-300 bg-white text-gray-700 hover:border-brand-400"
+                      }`}
+                    >
+                      ₹{p.toLocaleString("en-IN")}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1 max-w-[160px]">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-gray-500 font-medium">₹</span>
+                    <input
+                      type="number"
+                      min={100}
+                      step={100}
+                      value={topupAmt}
+                      onChange={(e) => setTopupAmt(e.target.value === "" ? "" : Number(e.target.value))}
+                      className="w-full rounded-lg border border-gray-300 py-1.5 pl-7 pr-3 text-xs focus:border-brand-400 focus:outline-none"
+                      placeholder="Custom amount"
+                    />
+                  </div>
+                  <button
+                    disabled={topping || !topupAmt || Number(topupAmt) < 100}
+                    onClick={topupWallet}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-4 py-1.5 text-xs font-semibold text-white hover:bg-brand-600 disabled:opacity-60 transition-colors"
+                  >
+                    {topping ? (
+                      <>
+                        <svg className="h-3 w-3 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                          <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
+                        </svg>
+                        Processing…
+                      </>
+                    ) : "Pay & Add"}
+                  </button>
+                  <button onClick={() => setShowTopup(false)} className="text-xs text-gray-400 hover:text-gray-600">Cancel</button>
+                </div>
+              </div>
+            )}
+
+            {/* Transaction history */}
+            {loading ? (
+              <div className="space-y-2">
+                {[0,1,2].map((i) => <div key={i} className="h-10 bg-gray-100 rounded-lg animate-pulse" />)}
+              </div>
+            ) : !wallet?.transactions?.length ? (
+              <p className="text-xs text-gray-400 py-4 text-center">No transactions yet — your wallet history will appear here</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-gray-100">
+                      <th className="pb-2 text-left text-xs font-semibold text-gray-400">Description</th>
+                      <th className="pb-2 text-right text-xs font-semibold text-gray-400">Amount</th>
+                      <th className="pb-2 text-right text-xs font-semibold text-gray-400">Balance After</th>
+                      <th className="pb-2 text-left text-xs font-semibold text-gray-400 pl-4">Date</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-50">
+                    {wallet.transactions.map((tx) => (
+                      <tr key={tx.id}>
+                        <td className="py-2.5 text-xs text-gray-700">
+                          {tx.description ?? tx.type}
+                          {!tx.razorpayPaymentId && tx.type === "TOPUP" && (
+                            <span className="ml-2 text-[10px] font-medium text-amber-600 uppercase tracking-wide">pending</span>
+                          )}
+                        </td>
+                        <td className={`py-2.5 text-right text-xs font-semibold tabular-nums ${Number(tx.amount) >= 0 ? "text-green-600" : "text-red-600"}`}>
+                          {Number(tx.amount) >= 0 ? "+" : ""}{fmtDec(tx.amount)}
+                        </td>
+                        <td className="py-2.5 text-right text-xs tabular-nums text-gray-500">{fmtDec(tx.balanceAfter)}</td>
+                        <td className="py-2.5 pl-4 text-xs text-gray-400 whitespace-nowrap">
+                          {new Date(tx.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Subscription plan */}

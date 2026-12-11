@@ -78,6 +78,7 @@ export default function OrdersPage() {
   const [shipping, setShipping]       = useState<{ orderId: string; orderNumber: string; courier: string } | null>(null);
   const [shipSaving, setShipSaving]   = useState(false);
   const [showNewOrder, setShowNewOrder] = useState(false);
+  const [exporting, setExporting]     = useState(false);
   const [updating, setUpdating]       = useState<Set<string>>(new Set());
   const [toast, setToast]             = useState<{ ok: boolean; text: string } | null>(null);
   const toastTimer                    = useRef<ReturnType<typeof setTimeout>>();
@@ -88,6 +89,29 @@ export default function OrdersPage() {
     setToast({ ok, text });
     toastTimer.current = setTimeout(() => setToast(null), 4000);
   }, []);
+
+  async function exportForSwiftShip() {
+    const token = localStorage.getItem("bs_token");
+    if (!token) return;
+    setExporting(true);
+    try {
+      const res = await fetch(`${API}/orders/export`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) { showToast(false, "Export failed"); return; }
+      const blob = await res.blob();
+      const url  = URL.createObjectURL(blob);
+      const a    = document.createElement("a");
+      a.href = url;
+      a.download = `swiftship-orders-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      showToast(false, "Export failed");
+    } finally {
+      setExporting(false);
+    }
+  }
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(q), 300);
@@ -201,13 +225,28 @@ export default function OrdersPage() {
               )}
             </p>
           </div>
-          <button
-            onClick={() => setShowNewOrder(true)}
-            className="flex items-center gap-2 rounded-lg bg-brand-500 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-600 transition-colors"
-          >
-            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-            New Order
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={exportForSwiftShip}
+              disabled={exporting}
+              className="flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50 transition-colors"
+              title="Download unshipped confirmed orders as CSV for SwiftShip bulk import"
+            >
+              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="7 10 12 15 17 10"/>
+                <line x1="12" y1="15" x2="12" y2="3"/>
+              </svg>
+              {exporting ? "Exporting…" : "Export for SwiftShip"}
+            </button>
+            <button
+              onClick={() => setShowNewOrder(true)}
+              className="flex items-center gap-2 rounded-lg bg-brand-500 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-600 transition-colors"
+            >
+              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              New Order
+            </button>
+          </div>
         </div>
 
         {/* Filters */}

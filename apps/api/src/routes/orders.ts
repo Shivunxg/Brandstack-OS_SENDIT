@@ -2,6 +2,7 @@ import { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { PaymentMode, RtoRisk } from "@brandstack/db";
 import { triggerDeliveryActions } from "../lib/orderLifecycle.js";
+import { autoLinkCampaign } from "../lib/campaignAttribution.js";
 
 export const orderRoutes: FastifyPluginAsync = async (fastify) => {
 
@@ -151,6 +152,14 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
       },
     });
 
+    // Auto-attribute to campaign if not explicitly tagged
+    if (!order.adCampaignId) {
+      await autoLinkCampaign(
+        fastify.db, store.id, order.id,
+        body.utmCampaign ?? null, `+91${body.address.phone}`
+      );
+    }
+
     const API_URL = process.env.API_URL ?? "http://localhost:4000";
 
     // For COD orders, fire order-confirm WhatsApp immediately.
@@ -289,7 +298,7 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
 
     const store = await fastify.db.store.findUnique({
       where: { sellerId },
-      select: { id: true, slug: true, metaPixelId: true, capiAccessToken: true, seller: { select: { plan: true } } },
+      select: { id: true, slug: true, metaPixelId: true, capiAccessToken: true, seller: { select: { id: true, plan: true, phone: true } } },
     });
     if (!store) throw fastify.httpErrors.notFound("Store not found");
 
@@ -332,6 +341,85 @@ export const orderRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     return reply.send({ ok: true, data: { id: order.id, status } });
+  });
+
+  // GET /orders/export — download confirmed, unshipped orders as CSV for SwiftShip bulk import
+  fastify.get("/export", {
+    preHandler: [fastify.authenticate],
+  }, async (request, reply) => {
+    const { sellerId } = request.user as { sellerId: string };
+    const store = await fastify.db.store.findUnique({ where: { sellerId } });
+    if (!store) throw fastify.httpErrors.notFound("Store not found");
+
+    const orders = await fastify.db.order.findMany({
+      where: {
+        storeId: store.id,
+        status: { in: ["PENDING", "CONFIRMED"] },
+        shipment: null,
+      },
+      include: { items: true },
+      orderBy: { createdAt: "asc" },
+      take: 1000,
+    });
+
+    const escape = (v: string | number | null | undefined) =>
+      `"${String(v ?? "").replace(/"/g, '""')}"`;
+
+    const header = [
+      "orderNumber", "customerName", "phone",
+      "addressLine1", "city", "state", "pincode",
+      "paymentMode", "codAmount", "orderAmount", "items",
+    ].join(",");
+
+    const rows = orders.map((o) => {
+      const cod = o.paymentMode === "COD" ? Number(o.total).toFixed(2) : "0.00";
+      const itemsSummary = o.items
+        .map((i) => `${i.title}${i.variantTitle ? ` (${i.variantTitle})` : ""} x${i.quantity}`)
+        .join("; ");
+      return [
+        o.orderNumber,
+        o.shippingName,
+        o.shippingPhone,
+        o.shippingLine1,
+        o.shippingCity,
+        o.shippingState,
+        o.shippingPincode,
+        o.paymentMode,
+        cod,
+        Number(o.total).toFixed(2),
+        itemsSummary,
+      ].map(escape).join(",");
+    });
+
+    const csv = [header, ...rows].join("\n");
+    const date = new Date().toISOString().slice(0, 10);
+    reply.header("Content-Type", "text/csv; charset=utf-8");
+    reply.header("Content-Disposition", `attachment; filename="swiftship-orders-${date}.csv"`);
+    return reply.send(csv);
+  });
+
+  // GET /orders/ndr — NDR (failed delivery) shipments for the store
+  fastify.get("/ndr", { preHandler: [fastify.authenticate] }, async (request) => {
+    const { sellerId } = request.user as { sellerId: string };
+    const store = await fastify.db.store.findUnique({ where: { sellerId }, select: { id: true } });
+    if (!store) throw fastify.httpErrors.notFound("Store not found");
+
+    const shipments = await fastify.db.shipment.findMany({
+      where: { status: "NDR", order: { storeId: store.id } },
+      include: {
+        order: {
+          select: {
+            id: true, orderNumber: true, shippingName: true,
+            shippingPhone: true, total: true,
+          },
+        },
+        ndrEvents: { orderBy: { createdAt: "desc" }, take: 1 },
+      },
+      orderBy: { updatedAt: "desc" },
+      take: 100,
+    });
+
+    return { ok: true, data: shipments };
   });
 
   // GET /orders/:id — seller fetches order detail

@@ -2,7 +2,10 @@ import { sendCapiPurchase } from "./capi.js";
 
 type Db = {
   store: { findUnique: Function };
-  platformFee: { upsert: Function };
+  platformFee: { upsert: Function; update: Function };
+  sellerWallet: { upsert: Function; update: Function };
+  walletTransaction: { create: Function };
+  $transaction: Function;
 };
 
 type OrderSnap = {
@@ -15,7 +18,7 @@ type OrderSnap = {
     slug: string;
     metaPixelId: string | null;
     capiAccessToken: string | null;
-    seller?: { plan: string } | null;
+    seller?: { id: string; plan: string; phone?: string | null } | null;
   } | null;
 };
 
@@ -39,7 +42,7 @@ export async function triggerDeliveryActions(
 ): Promise<void> {
   const store = order.store ?? await (db.store.findUnique as Function)({
     where: { id: order.storeId },
-    select: { slug: true, metaPixelId: true, capiAccessToken: true, seller: { select: { plan: true } } },
+    select: { slug: true, metaPixelId: true, capiAccessToken: true, seller: { select: { id: true, plan: true, phone: true } } },
   });
 
   const deliveredAmount = Number(order.total);
@@ -64,7 +67,7 @@ export async function triggerDeliveryActions(
     body:    JSON.stringify({ orderId: order.id }),
   }).catch(() => {});
 
-  // ── 3. Platform fee record ───────────────────────────────
+  // ── 3. Platform fee + wallet auto-deduction ─────────────
   const plan     = store?.seller?.plan ?? "GROWTH";
   const feeRate  = FEE_RATE[plan] ?? 0.035;
   if (feeRate > 0 && deliveredAmount > 0) {
@@ -72,7 +75,7 @@ export async function triggerDeliveryActions(
     const gstAmount    = feeAmount * GST_RATE;
     const totalCharged = feeAmount + gstAmount;
 
-    (db.platformFee.upsert as Function)({
+    await (db.platformFee.upsert as Function)({
       where: { orderId: order.id },
       create: {
         orderId:         order.id,
@@ -89,7 +92,57 @@ export async function triggerDeliveryActions(
         gstAmount:       gstAmount.toFixed(2),
         totalCharged:    totalCharged.toFixed(2),
       },
-    }).catch(() => {});
+    });
+
+    const sellerId = store?.seller?.id;
+    if (sellerId) {
+      try {
+        const wallet = await (db.sellerWallet.upsert as Function)({
+          where: { sellerId },
+          create: { sellerId, balance: "0.00" },
+          update: {},
+        });
+        const newBalance = (Number(wallet.balance) - totalCharged).toFixed(2);
+        await (db.$transaction as Function)([
+          (db.sellerWallet.update as Function)({
+            where: { id: wallet.id },
+            data: {
+              balance: newBalance,
+              // 3-day grace if balance goes negative
+              graceUntil: Number(newBalance) < 0
+                ? new Date(Date.now() + 3 * 24 * 60 * 60 * 1000)
+                : null,
+            },
+          }),
+          (db.walletTransaction.create as Function)({
+            data: {
+              walletId:    wallet.id,
+              type:        "PLATFORM_FEE",
+              amount:      (-totalCharged).toFixed(2),
+              balanceAfter: newBalance,
+              description: `Platform fee — #${order.orderNumber}`,
+              refType:     "platform_fee",
+              refId:       order.id,
+            },
+          }),
+          (db.platformFee.update as Function)({
+            where: { orderId: order.id },
+            data:  { status: "DEDUCTED" },
+          }),
+        ]);
+
+        // Low-balance alert (< ₹500)
+        if (Number(newBalance) < 500) {
+          fetch(`${API_URL}/whatsapp/send/low-balance`, {
+            method:  "POST",
+            headers: { "Content-Type": "application/json" },
+            body:    JSON.stringify({ sellerId, balance: Number(newBalance) }),
+          }).catch(() => {});
+        }
+      } catch {
+        // Wallet deduction failed; fee stays PENDING — does not block delivery
+      }
+    }
   }
 }
 
