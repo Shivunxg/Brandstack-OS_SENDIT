@@ -11,6 +11,9 @@ const createStoreSchema = z.object({
 
 const updateStoreSchema = z.object({
   name:             z.string().min(2).optional(),
+  tagline:          z.string().optional(),
+  category:         z.string().optional(),
+  whatsappPhone:    z.string().optional(),
   description:      z.string().optional(),
   themeId:          z.string().optional(),
   themeConfig:      z.record(z.unknown()).optional(),
@@ -18,6 +21,8 @@ const updateStoreSchema = z.object({
   metaDescription:  z.string().optional(),
   ga4MeasurementId: z.string().optional(),
   isLive:           z.boolean().optional(),
+  razorpayKeyId:    z.string().optional(),
+  razorpayKeySecret: z.string().optional(),
   pickupName:       z.string().optional(),
   pickupPhone:      z.string().optional(),
   pickupLine1:      z.string().optional(),
@@ -201,10 +206,27 @@ export const storeRoutes: FastifyPluginAsync = async (fastify) => {
     if (!parsed.success) return reply.code(400).send({ ok: false, error: parsed.error.flatten() });
     const body = parsed.data as Record<string, unknown>;
 
-    const store = await fastify.db.store.update({ where: { sellerId }, data: body });
+    const existing = await fastify.db.store.findUnique({ where: { sellerId } });
+
+    let store;
+    if (!existing) {
+      // First time — create the store with an auto-generated slug
+      if (!body.name) return reply.code(400).send({ ok: false, error: "Store name is required" });
+      const base = String(body.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+      const suffix = Math.random().toString(36).slice(2, 6);
+      const slug = `${base}-${suffix}`;
+      store = await fastify.db.store.create({
+        data: { sellerId, slug, name: String(body.name), ...(body as object) },
+      });
+    } else {
+      store = await fastify.db.store.update({ where: { sellerId }, data: body });
+    }
 
     if (body.pickupPincode) {
       await fastify.db.store.update({ where: { sellerId }, data: { shippingDone: true } });
+    }
+    if (body.razorpayKeyId) {
+      await fastify.db.store.update({ where: { sellerId }, data: { paymentDone: true } });
     }
 
     return reply.send({ ok: true, data: store });

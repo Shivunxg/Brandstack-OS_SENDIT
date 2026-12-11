@@ -57,6 +57,9 @@ model Store {
   slug        String  @unique  // brandstack.in/s/{slug}
   name        String
   domain      String? @unique  // custom domain
+  tagline     String?
+  category    String?
+  whatsappPhone String?       // seller's WhatsApp for order notifications
   description String?
   logoUrl     String?
   coverUrl    String?
@@ -92,6 +95,10 @@ model Store {
   currency  String  @default("INR")
   timezone  String  @default("Asia/Kolkata")
   isLive    Boolean @default(false)
+
+  // Razorpay integration
+  razorpayKeyId     String?
+  razorpayKeySecret String?
 
   // SwiftShip integration
   swiftshipApiKey        String?
