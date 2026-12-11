@@ -44,7 +44,7 @@ export default function AuthCallback() {
         });
         if (r.ok) {
           const d = await r.json();
-          if (["ADMIN", "SUPER_ADMIN", "OPS"].includes(d.data?.user?.role)) {
+          if (["ADMIN", "SUPER_ADMIN", "OPS"].includes(d.data?.role)) {
             document.cookie = `admin_token=${token}; path=/; max-age=${60 * 60 * 24 * 30}; SameSite=Lax`;
             router.replace("/admin/overview");
             return;
